@@ -62,12 +62,10 @@ Prompt 4: Scaffold the repository
 | 50 | VERIFY final release | TODO | — | — |
 
 ## Known issues
-- uv is not on PATH in the current shell session. Must be resolved before Prompt 4 (`uv init`). Run `where uv` in a fresh terminal or install via `winget install astral-sh.uv`.
-- mcp 2.4.1 does not export a class named `MCPServer` (DECISIONS.md #5). Correct class is `FastMCP` (high-level) or `Server` (low-level). Owner approval needed before Prompt 29.
+- None currently blocking. uv 0.14.0 confirmed at full path (DECISIONS.md #9). mcp class name corrected to `FastMCP` (DECISIONS.md #5 updated).
 
 ## Manual checks waiting for me
-- Confirm uv is on PATH (run `where uv` in a fresh terminal).
-- Approve or correct the mcp class name finding in docs/STACK.md Note 3.
+- None.
 
 ## Handoff notes
 - Python 3.11.18 is available via uv but uv itself is not on PATH; fix before Prompt 4.

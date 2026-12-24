@@ -20,18 +20,16 @@ GitHub repository. Versions chosen are at least two weeks old from the verificat
 | Python (system) | 3.13.12 at `C:\...\Python313\python.exe` |
 | Python 3.11 | 3.11.18 via uv at `C:\Users\Dell\AppData\Roaming\uv\python\cpython-3.11.18-...` |
 | git | 2.53.0.windows.3 |
-| uv | Installed (manages Python 3.11) but **not on PATH** — see issue below |
+| uv | 0.14.0 via WinGet — full path required in this session (see DECISIONS.md #9) |
 | Default microphone | Realtek Audio |
 | Internet | PyPI ✓, Gemini API ✓, Groq API ✓, HuggingFace ✓ |
 
-### Issue: uv not on PATH
-uv is installed and manages Python 3.11, but its own executable is not on the system
-PATH in the current shell session. Before running any `uv` commands, either:
-- Add the uv binary directory to PATH permanently, or
-- Use the full path to uv.
-
-Run `where uv` in a fresh terminal after installation to confirm. The Prompt 4 scaffold
-step must resolve this before `uv run` commands will work.
+### Issue: uv PATH — RESOLVED
+uv 0.14.0 is installed at:
+`C:\Users\Dell\AppData\Local\Microsoft\WinGet\Packages\astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe\uv.exe`
+The WinGet PATH entry exists in the user environment but does not propagate to existing
+shell sessions. Open a new terminal or use the full path. Prompt 4 scripts use the full
+path. See DECISIONS.md #9.
 
 ---
 
@@ -165,9 +163,5 @@ playwright, pywinauto) are added in later waves as their prompts are reached.
 
 ## Items requiring owner decision before proceeding
 
-1. **mcp MCPServer name (Note 3):** DECISIONS.md #5 says `MCPServer` but mcp 2.4.1
-   exports `Server` / `FastMCP`. Approve the correction to use `FastMCP` for servers.
-
-2. **uv not on PATH:** Confirm uv is accessible before Prompt 4 runs `uv init`.
-   Run `where uv` in a fresh terminal and share the result, or install uv via
-   `winget install astral-sh.uv` and open a new terminal.
+1. ~~**mcp MCPServer name (Note 3)**~~ — RESOLVED. DECISIONS.md #5 updated: use `FastMCP` from `mcp.server.fastmcp`. Owner approved.
+2. ~~**uv not on PATH**~~ — RESOLVED. uv 0.14.0 installed via WinGet. See DECISIONS.md #9.
