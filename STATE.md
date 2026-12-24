@@ -4,14 +4,14 @@
 Wave 0 — Foundation
 
 ## Next prompt
-Prompt 2: Write the specification
+Prompt 3: Check the machine and verify the stack
 
 ## Prompt table
 
 | # | Title | Status | Commit | Evidence |
 |---|---|---|---|---|
 | 1 | Create the source of truth | DONE | 5e81408 | AGENTS.md, STATE.md, DECISIONS.md, CLAUDE.md, .cursorrules created and committed |
-| 2 | Write the specification | TODO | — | — |
+| 2 | Write the specification | DONE | b261b51 | SPEC.md, ARCHITECTURE.md, SCHEMAS.md created; awaiting owner approval of SPEC.md |
 | 3 | Check the machine and verify the stack | TODO | — | — |
 | 4 | Scaffold the repository | TODO | — | — |
 | 5 | VERIFY Wave 0 | TODO | — | — |
