@@ -61,7 +61,7 @@ Stage 6 ── Policy Engine + Approval Gate
         │
         ▼
 Stage 7 ── Execution
-        │   dory/tools/host.py  (MCP stdio host, mcp>=2,<3, MCPServer)
+        │   dory/tools/host.py  (MCP stdio host, mcp>=2,<3, FastMCP)
         │   dory/tools/servers/files.py
         │   dory/tools/servers/system.py
         │   dory/tools/servers/browser.py  (Playwright, dedicated profile)
@@ -119,7 +119,7 @@ dory/
 │   └── store.py         sqlite-vec add/search/update/delete, lazy model load
 │
 ├── tools/
-│   ├── host.py          MCP stdio host (MCPServer), discovery, timeout, size limit
+│   ├── host.py          MCP stdio host (FastMCP), discovery, timeout, size limit
 │   └── servers/
 │       ├── files.py     search_files, list_folder, open_file, open_folder,
 │       │                create_folder, move_file

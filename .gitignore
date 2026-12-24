@@ -67,6 +67,7 @@ coverage.xml
 .idea/
 *.suo
 *.user
+.brud/
 
 # OS
 Thumbs.db
