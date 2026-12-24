@@ -63,6 +63,7 @@ Prompt 6: Configuration and logging
 
 ## Known issues
 - pytest-asyncio deprecation warning about `asyncio_default_fixture_loop_scope` — harmless, will be addressed when async tests are added.
+- pyproject.toml build backend changed from uv_build to hatchling (committed c386daa).
 
 ## Manual checks waiting for me
 - None.
