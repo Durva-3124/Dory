@@ -109,7 +109,7 @@ logon (not a Windows Service — see DECISIONS.md #1). No console window is show
 without any manual action.
 
 ### DMN-02 — Single instance
-Only one Dory process may run at a time.
+Only one Dory process may run at a time (see DECISIONS.md #12).
 
 **Acceptance:** Starting a second instance while one is running exits immediately without
 error; the first instance continues serving /healthz.
@@ -123,9 +123,10 @@ containing: version, uptime_seconds, and a status object for each component
 db reports "error"; other components still report.
 
 ### DMN-04 — Authenticated API
-All routes except /healthz SHALL require authentication. The credential is generated at
-first run and stored in Windows Credential Manager. Requests with a missing or wrong
-credential are rejected. Requests from unexpected origins are rejected.
+All routes except /healthz SHALL require authentication (see DECISIONS.md #13). The
+credential is generated at first run and stored in Windows Credential Manager. Requests
+with a missing or wrong credential are rejected. Requests from unexpected origins are
+rejected.
 
 **Acceptance:** Request without credential → rejected; request with wrong credential →
 rejected; request with correct credential → 200; request with unexpected origin →
@@ -147,7 +148,8 @@ connection closed, process exits cleanly.
 
 ### DMN-07 — Crash recovery
 On startup, any command in a non-terminal state (not DONE / REJECTED / FAILED /
-CANCELLED) SHALL be moved to FAILED and SHALL NOT be re-executed.
+CANCELLED) SHALL be moved to FAILED and SHALL NOT be re-executed
+(see DECISIONS.md #14).
 
 **Acceptance:** Insert a command in state EXECUTING into the DB, restart the daemon →
 that command's state is FAILED; no tool is called.
@@ -252,7 +254,7 @@ by the policy engine.
 
 ### PLAN-03 — Clarification over guessing
 When the transcript is ambiguous and no memory match resolves it, the planner SHALL set
-needs_clarification=true and return a question rather than guess.
+needs_clarification=true and return a question rather than guess (see DECISIONS.md #15).
 
 **Acceptance:** An intentionally vague transcript with no matching alias → plan has
 needs_clarification=true and a non-empty question field; no tool is executed.
@@ -274,7 +276,7 @@ timeout → error returned; all retries exhausted → command moves to FAILED.
 
 ### PLAN-06 — Fallback LLM
 When the primary LLM (Gemini) is unavailable, the system SHALL fall back to the
-configured secondary (Groq free tier).
+configured secondary (see DECISIONS.md #16).
 
 **Acceptance:** Primary mock returns connection error → secondary is called; secondary
 also fails → command moves to FAILED.
