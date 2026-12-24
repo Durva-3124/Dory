@@ -4,7 +4,7 @@
 Wave 0 — Foundation
 
 ## Next prompt
-Prompt 5: VERIFY Wave 0
+Prompt 6: Configuration and logging
 
 ## Prompt table
 
@@ -13,8 +13,8 @@ Prompt 5: VERIFY Wave 0
 | 1 | Create the source of truth | DONE | e503005 | AGENTS.md, STATE.md, DECISIONS.md, CLAUDE.md, .cursorrules created and committed |
 | 2 | Write the specification | DONE | 55f3d64 | SPEC.md, ARCHITECTURE.md, SCHEMAS.md created |
 | 3 | Check the machine and verify the stack | DONE | 554b04e | scripts/check_env.py run; docs/STACK.md written; decisions resolved |
-| 4 | Scaffold the repository | DONE | — | dirs, pyproject.toml, .gitignore, smoke test, check.ps1; check.ps1 passes 4/4 |
-| 5 | VERIFY Wave 0 | TODO | — | — |
+| 4 | Scaffold the repository | DONE | 8454e9a | dirs, pyproject.toml, .gitignore, smoke test, check.ps1; check.ps1 passes 4/4 |
+| 5 | VERIFY Wave 0 | DONE | 22d23b0 | wave-0.md committed; verdict FAIL (Check 2 + Check 7); fixes applied in follow-up |
 | 6 | Configuration and logging | TODO | — | — |
 | 7 | Database | TODO | — | — |
 | 8 | Command state machine | TODO | — | — |
@@ -62,17 +62,15 @@ Prompt 5: VERIFY Wave 0
 | 50 | VERIFY final release | TODO | — | — |
 
 ## Known issues
-- uv venv (.venv) is empty — network timeouts prevented `uv sync` from completing. System Python 3.13 used instead (DECISIONS.md #11). Re-run `uv sync` when network allows; then update check.ps1 to use `uv run`.
 - pytest-asyncio deprecation warning about `asyncio_default_fixture_loop_scope` — harmless, will be addressed when async tests are added.
 
 ## Manual checks waiting for me
 - None.
 
 ## Handoff notes
-- check.ps1 uses system Python 3.13 at C:\Users\Dell\AppData\Local\Programs\Python\Python313\python.exe.
-- uv venv is empty due to network timeouts; re-run `uv sync` when network allows.
-- All Wave 1 packages installed in system Python via pip (see DECISIONS.md #11).
-- onnxruntime 1.29.0 installed (system); pyproject.toml reflects actual installed versions.
+- uv venv fully populated; `uv run pytest` passes 4/4.
+- check.ps1 still uses system Python 3.13; update to `uv run` in P6 if desired.
+- onnxruntime 1.29.0 installed; pyproject.toml reflects actual installed versions.
 - Wave 0 VERIFY (Prompt 5) must be run in a fresh chat with a different model.
 - Gate progress on VERIFY results, not on dates.
 - Runtime data lives in %LOCALAPPDATA%\Dory, never in the repo.

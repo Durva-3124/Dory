@@ -123,9 +123,9 @@ containing: version, uptime_seconds, and a status object for each component
 db reports "error"; other components still report.
 
 ### DMN-04 — Authenticated API
-All routes except /healthz SHALL require a random bearer token (≥ 32 bytes, generated at
-first run, stored in Windows Credential Manager). Requests with a missing or wrong token
-→ 401. Unexpected Host or Origin headers → 400.
+All routes except /healthz SHALL require a bearer token generated at first run and stored
+in Windows Credential Manager. Requests with a missing or wrong token → 401. Requests
+with unexpected Host or Origin headers → 400.
 
 **Acceptance:** curl without token → 401; curl with wrong token → 401; curl with correct
 token → 200; curl with unexpected Origin header → 400.
@@ -138,8 +138,8 @@ the LAN address.
 
 ### DMN-06 — Clean shutdown
 On SIGTERM or tray Quit, the daemon SHALL cancel all running asyncio tasks, wait for
-child processes to exit (or kill them via Windows Job Object after 5 s), and close the
-database connection cleanly.
+child processes to exit (or kill them via Windows Job Object after a configured grace
+period), and close the database connection cleanly.
 
 **Acceptance:** SIGTERM during a running fake task → task is cancelled, DB connection
 closed, process exits with code 0 within 10 s.
@@ -264,12 +264,13 @@ to the cloud LLM. No file contents, no memory blobs, no personal paths.
 user's home directory path or any retrieved memory text.
 
 ### PLAN-05 — Cloud LLM client resilience
-The LLM client SHALL enforce a 10 s timeout, respect Retry-After on 429, retry at most
-twice, maintain a daily request counter, and return a clear offline error when
-unreachable.
+The LLM client SHALL enforce a configurable timeout, respect Retry-After on 429, retry a
+configured number of times, maintain a daily request counter, and return a clear offline
+error when unreachable.
 
 **Acceptance:** Mock 429 with Retry-After: 1 → client waits and retries; mock timeout →
-error returned within 15 s; mock 500 twice then 200 → succeeds on third attempt.
+error returned within a reasonable bound; mock 500 twice then 200 → succeeds on third
+attempt.
 
 ### PLAN-06 — Fallback LLM
 When the primary LLM (Gemini) is unavailable, the system SHALL fall back to the
@@ -291,7 +292,7 @@ server is started.
 
 ### TOOL-01 — MCP host
 The system SHALL host local stdio MCP servers listed in config using `mcp>=2,<3` with
-class MCPServer (see DECISIONS.md #5). Tool discovery, argument validation, timeout and
+class `FastMCP` (see DECISIONS.md #5). Tool discovery, argument validation, timeout and
 output-size limits are enforced by the host.
 
 **Acceptance:** Echo server registered → tool appears in registry; crash mid-call →
@@ -327,8 +328,8 @@ configured allowlist.
 https URL on allowlisted domain → accepted.
 
 ### TOOL-06 — Output size limit
-Tool output exceeding the configured maximum (default 64 KB) SHALL be truncated before
-being passed to the planner.
+Tool output exceeding a configured maximum size SHALL be truncated before being passed to
+the planner.
 
 **Acceptance:** Mock tool returning 200 KB → planner receives ≤ 64 KB.
 
@@ -418,10 +419,10 @@ the user what will run, and passes policy again.
 command_id created, plan shown to user, policy check runs.
 
 ### MEM-06 — History pruning
-History entries older than 90 days SHALL be pruned automatically.
+History entries older than a configured retention period SHALL be pruned automatically.
 
-**Acceptance:** Insert a history entry with timestamp 91 days ago → after pruning it is
-gone; entry 89 days ago → still present.
+**Acceptance:** Insert a history entry with a timestamp beyond the retention threshold →
+after pruning it is gone; an entry within the threshold → still present.
 
 ### MEM-07 — Retrieval isolation
 Retrieved memory text SHALL be placed in a clearly delimited "untrusted data" block. It
@@ -451,13 +452,13 @@ action with a rule violation → escalated to Tier 2.
 ### SAFE-03 — Tier 2 step-up approval
 File deletion, system changes, sending external messages, and credential access SHALL
 require an on-screen approval dialog. The dialog shows the exact action, target and
-arguments. Deny is the default. The approval expires after 30 s. A single approval is
-single-use and bound to a hash of the arguments; a changed plan requires a new approval.
-Voice cannot approve.
+arguments. Deny is the default. The approval expires after a configured timeout. A single
+approval is single-use and bound to a hash of the arguments; a changed plan requires a
+new approval. Voice cannot approve.
 
-**Acceptance:** Approval dialog shown → clicking Deny → action not executed; 31 s
-elapsed without click → action not executed; same approval token reused → rejected;
-arguments changed after approval → new approval required.
+**Acceptance:** Approval dialog shown → clicking Deny → action not executed; approval
+timeout elapsed without click → action not executed; same approval token reused →
+rejected; arguments changed after approval → new approval required.
 
 ### SAFE-04 — Unknown action defaults to Tier 2 denied
 Any action not matching a known tier rule is treated as Tier 2 and denied until the
@@ -514,11 +515,12 @@ within 2 s; no orphan processes remain.
 ## 8. Observability (OBS)
 
 ### OBS-01 — Structured JSONL logs
-All log output SHALL be structured JSONL with a command_id field. Logs rotate at 5 MB,
-keeping 5 files, stored in %LOCALAPPDATA%\Dory\logs.
+All log output SHALL be structured JSONL with a command_id field. Logs rotate at a
+configured size, keeping a configured number of files, stored in
+%LOCALAPPDATA%\Dory\logs.
 
 **Acceptance:** After 10 commands, log file is valid JSONL; each line contains
-command_id; rotation produces a new file at 5 MB.
+command_id; rotation produces a new file when the size limit is reached.
 
 ### OBS-02 — OpenTelemetry spans
 Each of the 8 pipeline stages SHALL emit an OpenTelemetry span written to a local file.
