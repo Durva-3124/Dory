@@ -4,7 +4,7 @@
 Wave 0 — Foundation
 
 ## Next prompt
-Prompt 3: Check the machine and verify the stack
+Prompt 4: Scaffold the repository
 
 ## Prompt table
 
@@ -12,7 +12,7 @@ Prompt 3: Check the machine and verify the stack
 |---|---|---|---|---|
 | 1 | Create the source of truth | DONE | 5e81408 | AGENTS.md, STATE.md, DECISIONS.md, CLAUDE.md, .cursorrules created and committed |
 | 2 | Write the specification | DONE | b261b51 | SPEC.md, ARCHITECTURE.md, SCHEMAS.md created; awaiting owner approval of SPEC.md |
-| 3 | Check the machine and verify the stack | TODO | — | — |
+| 3 | Check the machine and verify the stack | DONE | — | scripts/check_env.py created and run; docs/STACK.md written; 2 items need owner decision (see STACK.md) |
 | 4 | Scaffold the repository | TODO | — | — |
 | 5 | VERIFY Wave 0 | TODO | — | — |
 | 6 | Configuration and logging | TODO | — | — |
@@ -62,19 +62,21 @@ Prompt 3: Check the machine and verify the stack
 | 50 | VERIFY final release | TODO | — | — |
 
 ## Known issues
-- `docs/dory_readme.md` was absent from the repo at the time Prompt 1 ran. SPEC.md (Prompt 2) cannot be written until this file is present. **Action required: add `docs/dory_readme.md` before running Prompt 2.**
+- uv is not on PATH in the current shell session. Must be resolved before Prompt 4 (`uv init`). Run `where uv` in a fresh terminal or install via `winget install astral-sh.uv`.
+- mcp 2.4.1 does not export a class named `MCPServer` (DECISIONS.md #5). Correct class is `FastMCP` (high-level) or `Server` (low-level). Owner approval needed before Prompt 29.
 
 ## Manual checks waiting for me
-- None at this stage.
+- Confirm uv is on PATH (run `where uv` in a fresh terminal).
+- Approve or correct the mcp class name finding in docs/STACK.md Note 3.
 
 ## Handoff notes
-- Prompt 1 completed without `docs/dory_readme.md` present; add it before Prompt 2.
-- All governance files (AGENTS.md, STATE.md, DECISIONS.md, CLAUDE.md, .cursorrules) are committed.
-- No application code has been written.
-- SPEC.md does not exist yet; it is the output of Prompt 2.
+- Python 3.11.18 is available via uv but uv itself is not on PATH; fix before Prompt 4.
+- mcp 2.4.1 uses FastMCP/Server, not MCPServer — needs owner decision before Prompt 29.
+- onnxruntime pinned to 1.19.2 (not 1.32.0) due to openwakeword<2 constraint.
+- faster-whisper pinned to 1.1.1; sounddevice to 0.5.1; keyring to 25.6.0 (all 2-week rule).
+- All packages confirmed to have Windows wheels or py3-none-any distributions.
+- pywinauto 0.6.9 is the last stable release (2021) but confirmed working on Windows 11.
 - Wave 0 VERIFY (Prompt 5) must be run in a fresh chat with a different model.
 - Gate progress on VERIFY results, not on dates.
 - Runtime data lives in %LOCALAPPDATA%\Dory, never in the repo.
-- Secrets are stored only in Windows Credential Manager (keyring).
-- Do not start Prompt 2 until `docs/dory_readme.md` is in place.
 - Resume block is in docs/DORY_BUILD_PROMPTS.md — paste it at the start of every new chat.
