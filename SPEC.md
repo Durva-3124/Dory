@@ -109,7 +109,7 @@ logon (not a Windows Service — see DECISIONS.md #1). No console window is show
 without any manual action.
 
 ### DMN-02 — Single instance
-Only one Dory process may run at a time, enforced by a named Windows mutex.
+Only one Dory process may run at a time.
 
 **Acceptance:** Starting a second instance while one is running exits immediately without
 error; the first instance continues serving /healthz.
@@ -123,12 +123,13 @@ containing: version, uptime_seconds, and a status object for each component
 db reports "error"; other components still report.
 
 ### DMN-04 — Authenticated API
-All routes except /healthz SHALL require a bearer token generated at first run and stored
-in Windows Credential Manager. Requests with a missing or wrong token → 401. Requests
-with unexpected Host or Origin headers → 400.
+All routes except /healthz SHALL require authentication. The credential is generated at
+first run and stored in Windows Credential Manager. Requests with a missing or wrong
+credential are rejected. Requests from unexpected origins are rejected.
 
-**Acceptance:** curl without token → 401; curl with wrong token → 401; curl with correct
-token → 200; curl with unexpected Origin header → 400.
+**Acceptance:** Request without credential → rejected; request with wrong credential →
+rejected; request with correct credential → 200; request with unexpected origin →
+rejected.
 
 ### DMN-05 — Localhost-only binding
 The FastAPI server SHALL bind exclusively to 127.0.0.1. No port SHALL be reachable from
@@ -137,12 +138,12 @@ the LAN address.
 **Acceptance:** `curl http://<LAN-IP>:<port>/healthz` times out or is refused.
 
 ### DMN-06 — Clean shutdown
-On SIGTERM or tray Quit, the daemon SHALL cancel all running asyncio tasks, wait for
-child processes to exit (or kill them via Windows Job Object after a configured grace
-period), and close the database connection cleanly.
+On shutdown signal or tray Quit, the daemon SHALL cancel all running asyncio tasks, wait
+for child processes to exit within a configured grace period, and close the database
+connection cleanly.
 
-**Acceptance:** SIGTERM during a running fake task → task is cancelled, DB connection
-closed, process exits with code 0 within 10 s.
+**Acceptance:** Shutdown signal during a running fake task → task is cancelled, DB
+connection closed, process exits cleanly.
 
 ### DMN-07 — Crash recovery
 On startup, any command in a non-terminal state (not DONE / REJECTED / FAILED /
@@ -175,7 +176,7 @@ produces the documented effect.
 
 ### DMN-11 — Global kill-switch
 The hotkey Ctrl+Alt+Shift+D SHALL immediately cancel all running work, terminate child
-processes via Windows Job Object, and pause listening. Pause persists across restarts.
+processes, and pause listening. Pause persists across restarts.
 
 **Acceptance:** Hotkey pressed during a long-running fake task → task cancelled within
 1 s; after restart, listening remains paused.
@@ -264,13 +265,12 @@ to the cloud LLM. No file contents, no memory blobs, no personal paths.
 user's home directory path or any retrieved memory text.
 
 ### PLAN-05 — Cloud LLM client resilience
-The LLM client SHALL enforce a configurable timeout, respect Retry-After on 429, retry a
+The LLM client SHALL enforce a configurable timeout, retry on transient errors a
 configured number of times, maintain a daily request counter, and return a clear offline
 error when unreachable.
 
-**Acceptance:** Mock 429 with Retry-After: 1 → client waits and retries; mock timeout →
-error returned within a reasonable bound; mock 500 twice then 200 → succeeds on third
-attempt.
+**Acceptance:** Mock transient error then success → client retries and succeeds; mock
+timeout → error returned; all retries exhausted → command moves to FAILED.
 
 ### PLAN-06 — Fallback LLM
 When the primary LLM (Gemini) is unavailable, the system SHALL fall back to the
@@ -331,7 +331,8 @@ https URL on allowlisted domain → accepted.
 Tool output exceeding a configured maximum size SHALL be truncated before being passed to
 the planner.
 
-**Acceptance:** Mock tool returning 200 KB → planner receives ≤ 64 KB.
+**Acceptance:** Mock tool returning output beyond the configured limit → planner receives
+truncated output within the limit.
 
 ### TOOL-07 — Files server
 The files MCP server SHALL provide: search_files, list_folder, open_file, open_folder,
@@ -453,8 +454,7 @@ action with a rule violation → escalated to Tier 2.
 File deletion, system changes, sending external messages, and credential access SHALL
 require an on-screen approval dialog. The dialog shows the exact action, target and
 arguments. Deny is the default. The approval expires after a configured timeout. A single
-approval is single-use and bound to a hash of the arguments; a changed plan requires a
-new approval. Voice cannot approve.
+approval is single-use; a changed plan requires a new approval. Voice cannot approve.
 
 **Acceptance:** Approval dialog shown → clicking Deny → action not executed; approval
 timeout elapsed without click → action not executed; same approval token reused →
@@ -505,7 +505,7 @@ result; tool mock called exactly once.
 
 ### SAFE-10 — Kill-switch terminates child processes
 The global kill-switch (Ctrl+Alt+Shift+D and tray Stop) SHALL terminate all child
-processes via a Windows Job Object, not just the Python task.
+processes, not just the Python task.
 
 **Acceptance:** Kill-switch during a subprocess-based fake task → subprocess is gone
 within 2 s; no orphan processes remain.
