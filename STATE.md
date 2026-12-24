@@ -4,16 +4,16 @@
 Wave 0 — Foundation
 
 ## Next prompt
-Prompt 4: Scaffold the repository
+Prompt 5: VERIFY Wave 0
 
 ## Prompt table
 
 | # | Title | Status | Commit | Evidence |
 |---|---|---|---|---|
-| 1 | Create the source of truth | DONE | 5e81408 | AGENTS.md, STATE.md, DECISIONS.md, CLAUDE.md, .cursorrules created and committed |
-| 2 | Write the specification | DONE | b261b51 | SPEC.md, ARCHITECTURE.md, SCHEMAS.md created; awaiting owner approval of SPEC.md |
-| 3 | Check the machine and verify the stack | DONE | — | scripts/check_env.py created and run; docs/STACK.md written; 2 items need owner decision (see STACK.md) |
-| 4 | Scaffold the repository | TODO | — | — |
+| 1 | Create the source of truth | DONE | e503005 | AGENTS.md, STATE.md, DECISIONS.md, CLAUDE.md, .cursorrules created and committed |
+| 2 | Write the specification | DONE | 55f3d64 | SPEC.md, ARCHITECTURE.md, SCHEMAS.md created |
+| 3 | Check the machine and verify the stack | DONE | 554b04e | scripts/check_env.py run; docs/STACK.md written; decisions resolved |
+| 4 | Scaffold the repository | DONE | — | dirs, pyproject.toml, .gitignore, smoke test, check.ps1; check.ps1 passes 4/4 |
 | 5 | VERIFY Wave 0 | TODO | — | — |
 | 6 | Configuration and logging | TODO | — | — |
 | 7 | Database | TODO | — | — |
@@ -62,19 +62,20 @@ Prompt 4: Scaffold the repository
 | 50 | VERIFY final release | TODO | — | — |
 
 ## Known issues
-- None currently blocking. uv 0.14.0 confirmed at full path (DECISIONS.md #9). mcp class name corrected to `FastMCP` (DECISIONS.md #5 updated).
+- uv venv (.venv) is empty — network timeouts prevented `uv sync` from completing. System Python 3.13 used instead (DECISIONS.md #11). Re-run `uv sync` when network allows; then update check.ps1 to use `uv run`.
+- pytest-asyncio deprecation warning about `asyncio_default_fixture_loop_scope` — harmless, will be addressed when async tests are added.
 
 ## Manual checks waiting for me
 - None.
 
 ## Handoff notes
-- Python 3.11.18 is available via uv but uv itself is not on PATH; fix before Prompt 4.
-- mcp 2.4.1 uses FastMCP/Server, not MCPServer — needs owner decision before Prompt 29.
-- onnxruntime pinned to 1.19.2 (not 1.32.0) due to openwakeword<2 constraint.
-- faster-whisper pinned to 1.1.1; sounddevice to 0.5.1; keyring to 25.6.0 (all 2-week rule).
-- All packages confirmed to have Windows wheels or py3-none-any distributions.
-- pywinauto 0.6.9 is the last stable release (2021) but confirmed working on Windows 11.
+- check.ps1 uses system Python 3.13 at C:\Users\Dell\AppData\Local\Programs\Python\Python313\python.exe.
+- uv venv is empty due to network timeouts; re-run `uv sync` when network allows.
+- All Wave 1 packages installed in system Python via pip (see DECISIONS.md #11).
+- onnxruntime 1.29.0 installed (system); pyproject.toml reflects actual installed versions.
 - Wave 0 VERIFY (Prompt 5) must be run in a fresh chat with a different model.
 - Gate progress on VERIFY results, not on dates.
 - Runtime data lives in %LOCALAPPDATA%\Dory, never in the repo.
+- Secrets stored only in Windows Credential Manager (keyring).
 - Resume block is in docs/DORY_BUILD_PROMPTS.md — paste it at the start of every new chat.
+- check.ps1 exit code 0 = all pass; non-zero = step name and exit code printed.

@@ -2,6 +2,7 @@
 check_env.py — environment report for Dory (standard library only).
 Run with: python scripts/check_env.py
 """
+
 import ctypes
 import json
 import os
@@ -14,9 +15,9 @@ import winreg
 
 
 def section(title: str) -> None:
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"  {title}")
-    print('='*60)
+    print("=" * 60)
 
 
 # ── Windows version ──────────────────────────────────────────
@@ -55,6 +56,7 @@ except Exception as e:
 # ── RAM ──────────────────────────────────────────────────────
 section("RAM")
 try:
+
     class MEMORYSTATUSEX(ctypes.Structure):
         _fields_ = [
             ("dwLength", ctypes.c_ulong),
@@ -73,8 +75,8 @@ try:
     ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat))
     total_mb = stat.ullTotalPhys // (1024 * 1024)
     free_mb = stat.ullAvailPhys // (1024 * 1024)
-    print(f"  Total RAM : {total_mb} MB ({total_mb/1024:.1f} GB)")
-    print(f"  Free RAM  : {free_mb} MB ({free_mb/1024:.1f} GB)")
+    print(f"  Total RAM : {total_mb} MB ({total_mb / 1024:.1f} GB)")
+    print(f"  Free RAM  : {free_mb} MB ({free_mb / 1024:.1f} GB)")
     print(f"  Load      : {stat.dwMemoryLoad}%")
 except Exception as e:
     print(f"  ERROR: {e}")
@@ -87,8 +89,8 @@ for path in [os.path.abspath("."), os.environ.get("LOCALAPPDATA", "C:\\")]:
         usage = shutil.disk_usage(path)
         print(f"  {path}")
         print(f"    Total : {usage.total // (1024**3)} GB")
-        print(f"    Used  : {usage.used  // (1024**3)} GB")
-        print(f"    Free  : {usage.free  // (1024**3)} GB")
+        print(f"    Used  : {usage.used // (1024**3)} GB")
+        print(f"    Free  : {usage.free // (1024**3)} GB")
     except Exception as e:
         print(f"  {path}: ERROR {e}")
 
@@ -101,9 +103,7 @@ print(f"  Executable       : {sys.executable}")
 py = shutil.which("py")
 if py:
     try:
-        out = subprocess.run(
-            [py, "-0p"], capture_output=True, text=True, timeout=10
-        )
+        out = subprocess.run([py, "-0p"], capture_output=True, text=True, timeout=10)
         print(f"  py launcher list :\n{out.stdout.rstrip()}")
     except Exception as e:
         print(f"  py launcher: ERROR {e}")
@@ -133,9 +133,7 @@ section("git")
 git = shutil.which("git")
 if git:
     try:
-        out = subprocess.run(
-            [git, "--version"], capture_output=True, text=True, timeout=10
-        )
+        out = subprocess.run([git, "--version"], capture_output=True, text=True, timeout=10)
         print(f"  {out.stdout.strip()}")
         print(f"  Path: {git}")
     except Exception as e:
@@ -149,9 +147,7 @@ section("uv")
 uv = shutil.which("uv")
 if uv:
     try:
-        out = subprocess.run(
-            [uv, "--version"], capture_output=True, text=True, timeout=10
-        )
+        out = subprocess.run([uv, "--version"], capture_output=True, text=True, timeout=10)
         print(f"  {out.stdout.strip()}")
         print(f"  Path: {uv}")
     except Exception as e:
@@ -167,9 +163,7 @@ else:
     for c in candidates:
         if os.path.isfile(c):
             try:
-                out = subprocess.run(
-                    [c, "--version"], capture_output=True, text=True, timeout=10
-                )
+                out = subprocess.run([c, "--version"], capture_output=True, text=True, timeout=10)
                 print(f"  {out.stdout.strip()} (not on PATH)")
                 print(f"  Path: {c}")
                 found = True
@@ -185,6 +179,7 @@ else:
 section("Default microphone")
 try:
     import winreg as _wr
+
     key = _wr.OpenKey(
         _wr.HKEY_LOCAL_MACHINE,
         r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture",
@@ -204,11 +199,13 @@ try:
     )
     out = subprocess.run(
         ["powershell", "-NoProfile", "-Command", ps_cmd],
-        capture_output=True, text=True, timeout=15,
+        capture_output=True,
+        text=True,
+        timeout=15,
     )
     names = out.stdout.strip()
     if names:
-        print(f"  Sound devices (WMI):\n    " + "\n    ".join(names.splitlines()))
+        print("  Sound devices (WMI):\n    " + "\n    ".join(names.splitlines()))
     else:
         print("  Sound devices: none returned by WMI")
 except Exception as e:

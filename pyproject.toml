@@ -1,0 +1,56 @@
+[project]
+name = "dory"
+version = "0.1.0"
+description = "Autonomous voice-biometric laptop agent"
+requires-python = ">=3.11"
+
+dependencies = [
+    "fastapi==0.168.4",
+    "uvicorn==0.32.1",
+    "pydantic==2.14.4",
+    "onnxruntime==1.29.0",
+    "keyring==25.6.0",
+    "cryptography==51.0.1",
+    "mcp==2.4.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==8.3.5",
+    "pytest-asyncio==0.24.0",
+    "ruff==0.9.10",
+    "mypy==1.13.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+package = true
+
+# ── ruff ────────────────────────────────────────────────────
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["dory", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM"]
+ignore = ["E501"]
+
+# ── mypy ────────────────────────────────────────────────────
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unused_ignores = true
+warn_return_any = true
+files = ["dory"]
+
+# ── pytest ───────────────────────────────────────────────────
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
+addopts = "-v --tb=short"

@@ -1,0 +1,74 @@
+# Secrets and credentials
+.env
+.env.*
+*.key
+*.pem
+
+# Audio — never commit voice samples
+*.wav
+*.mp3
+*.flac
+*.pcm
+*.raw
+*.ogg
+
+# Models — never commit ONNX or other model files
+*.onnx
+*.tflite
+*.pt
+*.pth
+*.bin
+
+# Databases — runtime data lives in %LOCALAPPDATA%\Dory
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Runtime data directories — never in repo
+data/
+models/
+embeddings/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+pip-wheel-metadata/
+
+# uv / virtual environments
+.venv/
+.uv/
+uv.lock
+
+# Mypy
+.mypy_cache/
+*.pyi.bak
+
+# Ruff
+.ruff_cache/
+
+# Pytest
+.pytest_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# IDE
+.vscode/
+.idea/
+*.suo
+*.user
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
