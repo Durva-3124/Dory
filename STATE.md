@@ -1,10 +1,10 @@
 # STATE.md
 
 ## Current wave
-Wave 1 — Daemon spine (complete)
+Wave 1 — Daemon spine
 
 ## Next prompt
-Prompt 13: Microphone capture
+Resolve remaining Wave 1 verification failures before proceeding to Wave 2
 
 ## Prompt table
 
@@ -21,7 +21,7 @@ Prompt 13: Microphone capture
 | 9 | Daemon and health endpoint | DONE | 70f6bbf | dory/core/daemon.py, dory/core/pipeline.py; /healthz, bearer auth, origin check, single-instance lock |
 | 10 | Tray and kill-switch | DONE | 70f6bbf | dory/ui/tray.py; 5 states, pystray menu, Ctrl+Alt+Shift+D hotkey, paused.flag persistence |
 | 11 | Start automatically at logon | DONE | 70f6bbf | scripts/install_task.ps1, scripts/uninstall_task.ps1; idempotent Task Scheduler registration |
-| 12 | VERIFY Wave 1 | PASS | 4924f79 / a1c5747 / 2eeae6e | All 18 checks pass: DMN-01–11, DB-01–07 verified; interactive re-verification complete 2026-12-25 |
+| 12 | VERIFY Wave 1 | FAIL | 4924f79 / a1c5747 / 2eeae6e / current re-verification | docs/verification/wave-1.md; 13 PASS, 5 FAIL |
 | 13 | Microphone capture | TODO | — | — |
 | 14 | Voice activity detection | TODO | — | — |
 | 15 | Train the "hello dory" wake word | TODO | — | — |
@@ -65,18 +65,18 @@ Prompt 13: Microphone capture
 - pytest-asyncio deprecation warning about `asyncio_default_fixture_loop_scope` — harmless.
 - mypy python_version set to 3.13; numpy/pystray/keyboard stubs suppressed via overrides.
 - pystray, keyboard, pillow installed in both system Python 3.13 and uv venv 3.11 via ensurepip.
-- Wave 1 all checks PASS as of 2026-12-25 interactive re-verification.
+- Wave 1 re-verification: DMN-02/03/06/08/11 remain FAIL; see docs/verification/wave-1.md.
 
 ## Manual check results
 - DMN-01 PASS: HTTP 200 after reboot, uptime 8.6 s, AtLogOn task registered.
-- DMN-06 PASS: clean shutdown log (`daemon stopped`) confirmed with Ctrl+C on 2026-12-25.
-- DMN-08 PASS: HTTP 200, uptime 825.5 s continuous after sleep/wake on 2026-12-25.
+- DMN-06 FAIL: recorded clean shutdown log does not verify cancellation of a running task, child-process exit, and DB close; current shutdown path lacks explicit DB/child cleanup.
+- DMN-08 FAIL: latest direct health result reports audio=`starting`; previous sleep/wake result also reported `starting`.
 - DMN-10 PASS: all menu items work, state changes within 1 s, confirmed 2026-12-25.
-- DMN-11 PASS: kill-switch turns icon grey, paused.flag written, restart starts grey, Resume restores blue, confirmed 2026-12-25.
+- DMN-11 FAIL: interactive pause persistence was confirmed, but running-task cancellation and child-process termination acceptance was not.
 
 ## Handoff notes
-- Wave 1 fully verified PASS as of 2026-12-25; all 18 checks pass.
-- 41/41 tests passing; `check.ps1` passes ruff + mypy + pytest.
+- Wave 1 remains FAIL after re-verification; see docs/verification/wave-1.md.
+- 41/41 tests pass; `powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1` passes ruff + mypy + pytest.
 - pystray, keyboard, pillow installed in both system Python 3.13 and uv venv 3.11.
 - Tray runs on main thread; asyncio daemon runs in background thread (`__main__.py`).
 - Keyboard hotkey runs in daemon thread to avoid conflicting with pystray message pump.
