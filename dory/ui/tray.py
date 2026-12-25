@@ -113,9 +113,21 @@ class DoryTray:
     # ── Run ──────────────────────────────────────────────────────────────────
 
     def run(self) -> None:
-        """Start the tray icon and hotkey listener. Blocks until quit."""
-        keyboard.add_hotkey(_KILL_HOTKEY, self._on_kill_hotkey)
-        log.info("kill-switch registered", extra={"hotkey": _KILL_HOTKEY})
+        """Start the tray icon and hotkey listener. Blocks until quit.
+
+        The keyboard hotkey is registered in a background thread so it does
+        not interfere with pystray's Windows message pump on the main thread.
+        """
+
+        # Register the kill-switch hotkey in a daemon thread so pystray owns
+        # the main-thread message pump without interference.
+        def _register_hotkey() -> None:
+            keyboard.add_hotkey(_KILL_HOTKEY, self._on_kill_hotkey)
+            log.info("kill-switch registered", extra={"hotkey": _KILL_HOTKEY})
+            keyboard.wait()  # block this thread so the hook stays alive
+
+        hotkey_thread = threading.Thread(target=_register_hotkey, daemon=True, name="hotkey")
+        hotkey_thread.start()
 
         if self.is_paused():
             self._state = TrayState.PAUSED
