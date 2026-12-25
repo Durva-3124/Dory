@@ -4,7 +4,7 @@
 Wave 1 — Daemon spine
 
 ## Next prompt
-Prompt 12: VERIFY Wave 1
+Resolve Wave 1 verification failures before proceeding to Wave 2
 
 ## Prompt table
 
@@ -21,7 +21,7 @@ Prompt 12: VERIFY Wave 1
 | 9 | Daemon and health endpoint | DONE | 70f6bbf | dory/core/daemon.py, dory/core/pipeline.py; /healthz, bearer auth, origin check, single-instance lock |
 | 10 | Tray and kill-switch | DONE | 70f6bbf | dory/ui/tray.py; 5 states, pystray menu, Ctrl+Alt+Shift+D hotkey, paused.flag persistence |
 | 11 | Start automatically at logon | DONE | 70f6bbf | scripts/install_task.ps1, scripts/uninstall_task.ps1; idempotent Task Scheduler registration |
-| 12 | VERIFY Wave 1 | TODO | — | — |
+| 12 | VERIFY Wave 1 | FAIL | — | docs/verification/wave-1.md; 18 requirements evaluated; overall FAIL |
 | 13 | Microphone capture | TODO | — | — |
 | 14 | Voice activity detection | TODO | — | — |
 | 15 | Train the "hello dory" wake word | TODO | — | — |
@@ -65,9 +65,11 @@ Prompt 12: VERIFY Wave 1
 - pytest-asyncio deprecation warning about `asyncio_default_fixture_loop_scope` — harmless, will be addressed when async tests are added.
 - mypy python_version set to 3.13 (matches actual interpreter); numpy/pystray/keyboard stubs suppressed via overrides.
 - pystray==0.19.5 and keyboard==0.13.5 added to pyproject.toml and installed in system Python; not yet in uv venv (add with `uv sync` when network allows).
+- P12 verification: `python -m dory` exits on Windows with `NotImplementedError` from `loop.add_signal_handler`; Task Scheduler installation fails on the unsupported `DisallowStartIfOnBatteries` parameter. See `docs/verification/wave-1.md`.
 
 ## Manual checks waiting for me
-- None.
+- Reboot check returned HTTP 200 within 60 seconds, but Dory was not started automatically (DMN-01 FAIL).
+- Sleep/wake check returned HTTP 200 at uptime 23.7 seconds, but audio remained `starting` (DMN-08 FAIL).
 
 ## Handoff notes
 - uv venv fully populated; `uv run pytest` passes.
