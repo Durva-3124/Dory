@@ -104,12 +104,29 @@ def get_command(conn: sqlite3.Connection, command_id: str) -> sqlite3.Row | None
     return row
 
 
+_COMMAND_COLS = (
+    "command_id",
+    "source_device",
+    "transcript",
+    "speaker_score",
+    "spoof_score",
+    "state",
+    "created_at",
+    "updated_at",
+)
+
+
 def upsert_command(conn: sqlite3.Connection, **fields: Any) -> None:
-    """Insert or replace a command row. All fields passed as kwargs."""
+    """Insert or replace a command row. Column names are validated against the
+    known schema — no user-supplied string is interpolated into SQL."""
+    unknown = set(fields) - set(_COMMAND_COLS)
+    if unknown:
+        raise ValueError(f"Unknown command columns: {unknown}")
     cols = ", ".join(fields.keys())
     placeholders = ", ".join("?" * len(fields))
-    conn.execute(
-        f"INSERT OR REPLACE INTO commands ({cols}) VALUES ({placeholders})",
+    # cols contains only validated names from _COMMAND_COLS — safe to interpolate
+    conn.execute(  # noqa: S608
+        f"INSERT OR REPLACE INTO commands ({cols}) VALUES ({placeholders})",  # noqa: S608
         list(fields.values()),
     )
     conn.commit()

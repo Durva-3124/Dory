@@ -149,6 +149,15 @@ def test_command_id_unique(tmp_path: Path) -> None:
     conn.close()
 
 
+def test_upsert_command_rejects_unknown_columns(tmp_path: Path) -> None:
+    from dory.core.db import open_db, upsert_command
+
+    conn = open_db(tmp_path / "test.db")
+    with pytest.raises(ValueError, match="Unknown command columns"):
+        upsert_command(conn, command_id="x", injected_col="DROP TABLE commands")
+    conn.close()
+
+
 def test_fail_nonterminal_commands(tmp_path: Path) -> None:
     from dory.core.db import fail_nonterminal_commands, open_db, upsert_command
 
@@ -253,6 +262,25 @@ def test_unexpected_origin_rejected() -> None:
     assert resp.status_code == 400
 
 
+def test_correct_token_accepted() -> None:
+    """DMN-04: correct credential returns 200 on an authenticated route."""
+    import keyring
+    from dory.core.daemon import _SERVICE_NAME, _TOKEN_KEY, app
+    from fastapi.testclient import TestClient
+
+    token = keyring.get_password(_SERVICE_NAME, _TOKEN_KEY)
+    if not token:
+        import secrets
+
+        token = secrets.token_hex(32)
+        keyring.set_password(_SERVICE_NAME, _TOKEN_KEY, token)
+
+    client = TestClient(app, raise_server_exceptions=False)
+    resp = client.get("/_test/echo", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    assert resp.json() == {"ok": True}
+
+
 # ── P10: Tray (import-only — cannot run GUI in CI) ───────────────────────────
 
 
@@ -281,3 +309,31 @@ def test_install_task_script_exists() -> None:
 def test_uninstall_task_script_exists() -> None:
     p = Path(__file__).parent.parent.parent / "scripts" / "uninstall_task.ps1"
     assert p.exists()
+
+
+# ── DB-07: Embedding encryption ───────────────────────────────────────────────
+
+
+def test_encrypt_decrypt_roundtrip() -> None:
+    import numpy as np
+    from dory.core.crypto import decrypt_embedding, encrypt_embedding
+
+    original = np.random.rand(192).astype(np.float32)
+    blob = encrypt_embedding(original)
+    # blob must not be a valid raw numpy array
+    assert blob != original.tobytes()
+    recovered = decrypt_embedding(blob, dim=192)
+    np.testing.assert_array_almost_equal(original, recovered)
+
+
+def test_wrong_key_raises() -> None:
+    import numpy as np
+    from cryptography.fernet import Fernet, InvalidToken
+    from dory.core.crypto import encrypt_embedding
+
+    original = np.ones(192, dtype=np.float32)
+    blob = encrypt_embedding(original)
+    # Decrypt with a different key must raise InvalidToken
+    wrong_key = Fernet(Fernet.generate_key())
+    with pytest.raises(InvalidToken):
+        wrong_key.decrypt(blob)

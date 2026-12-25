@@ -160,6 +160,7 @@ Implement dory/ui/tray.py with pystray: states idle, listening, executing, pause
 ```
 **YOU:** press the hotkey during the fake task and confirm it stops.
 
+
 ### Prompt 11: Start automatically at logon
 ```text
 Create scripts/install_task.ps1 and uninstall_task.ps1 that register a Task Scheduler task named "Dory": trigger at my logon, run only when I am logged on, standard privileges (never highest), restart on failure up to 3 times at 1-minute intervals, no execution time limit, keep running on battery, pythonw.exe so no console appears. Do not use a Windows Service. Verify each cmdlet parameter before writing it. Scripts must be safe to run twice. Close out with exact manual test steps for reboot and sleep/wake.

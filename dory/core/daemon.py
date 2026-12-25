@@ -97,6 +97,12 @@ async def healthz() -> JSONResponse:
     )
 
 
+@app.get("/_test/echo")
+async def test_echo() -> JSONResponse:
+    """Authenticated smoke-test route. Returns 200 with a fixed payload."""
+    return JSONResponse({"ok": True})
+
+
 # ── Single-instance lock ─────────────────────────────────────────────────────
 
 
@@ -161,6 +167,14 @@ async def run_daemon() -> None:
         log.error("another Dory instance is already running — exiting")
         return
 
+    # DMN-07: move any non-terminal commands to FAILED before serving
+    from dory.core.db import fail_nonterminal_commands, open_db
+
+    _db = open_db()
+    set_component_status("db", "ok")
+    recovered = fail_nonterminal_commands(_db)
+    if recovered:
+        log.warning("startup crash recovery", extra={"recovered": recovered})
     log.info("daemon starting", extra={"host": settings.daemon.host, "port": settings.daemon.port})
 
     config = uvicorn.Config(
