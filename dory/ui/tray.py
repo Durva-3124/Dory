@@ -119,6 +119,9 @@ class DoryTray:
 
         if self.is_paused():
             self._state = TrayState.PAUSED
+            log.info("tray starting in paused state")
+
+        log.info("tray starting", extra={"state": self._state.value})
 
         menu = pystray.Menu(
             pystray.MenuItem("Pause", self._pause),
