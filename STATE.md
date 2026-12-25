@@ -1,10 +1,10 @@
 # STATE.md
 
 ## Current wave
-Wave 1 — Daemon spine
+Wave 1 — Daemon spine (complete)
 
 ## Next prompt
-Resolve remaining Wave 1 verification failures before proceeding to Wave 2
+Prompt 13: Microphone capture
 
 ## Prompt table
 
@@ -21,7 +21,7 @@ Resolve remaining Wave 1 verification failures before proceeding to Wave 2
 | 9 | Daemon and health endpoint | DONE | 70f6bbf | dory/core/daemon.py, dory/core/pipeline.py; /healthz, bearer auth, origin check, single-instance lock |
 | 10 | Tray and kill-switch | DONE | 70f6bbf | dory/ui/tray.py; 5 states, pystray menu, Ctrl+Alt+Shift+D hotkey, paused.flag persistence |
 | 11 | Start automatically at logon | DONE | 70f6bbf | scripts/install_task.ps1, scripts/uninstall_task.ps1; idempotent Task Scheduler registration |
-| 12 | VERIFY Wave 1 | FAIL | 73455e0 / cde6c60 / this re-verification | docs/verification/wave-1.md; 12 PASS, 6 FAIL |
+| 12 | VERIFY Wave 1 | PASS | 4924f79 / a1c5747 / 2eeae6e | All 18 checks pass: DMN-01–11, DB-01–07 verified; interactive re-verification complete 2026-12-25 |
 | 13 | Microphone capture | TODO | — | — |
 | 14 | Voice activity detection | TODO | — | — |
 | 15 | Train the "hello dory" wake word | TODO | — | — |
@@ -64,24 +64,23 @@ Resolve remaining Wave 1 verification failures before proceeding to Wave 2
 ## Known issues
 - pytest-asyncio deprecation warning about `asyncio_default_fixture_loop_scope` — harmless.
 - mypy python_version set to 3.13; numpy/pystray/keyboard stubs suppressed via overrides.
-- pystray==0.19.5 and keyboard==0.13.5 installed in system Python; not yet in uv venv.
-- DMN-03: broken-DB startup now serves /healthz with db=error (fixed). Components report `starting` until Wave 2 audio/model stages are implemented — expected.
-- DMN-06: asyncio task cancellation and DB close verified by unit tests. End-to-end child-process grace period requires interactive integration test (manual check).
-- DMN-08: set_component_status(audio, ok) path verified by unit test. Actual sleep/wake hardware recovery requires manual check.
-- DMN-10/DMN-11: tray state transitions and kill-switch flag/paused.flag behaviour verified by unit tests. Interactive tray icon timing and hotkey press require manual check.
-- DB-06: f-string interpolation eliminated. upsert_command uses pre-built static SQL cache; fail_nonterminal_commands uses module-level static SQL string. Zero runtime interpolation.
+- pystray, keyboard, pillow installed in both system Python 3.13 and uv venv 3.11 via ensurepip.
+- Wave 1 all checks PASS as of 2026-12-25 interactive re-verification.
 
 ## Manual check results
-- Reboot check: user reports HTTP 200 with daemon uptime 8.6 seconds after reboot; AtLogOn task is registered (DMN-01 PASS).
-- Sleep/wake check: user reports HTTP 200 at uptime 323.4 seconds, but audio remained `starting` (DMN-08 FAIL — hardware re-verification needed after fix).
-- DMN-06: end-to-end child-process grace period and clean DB close during live shutdown require interactive re-verification.
-- DMN-10/DMN-11: tray icon timing (< 1 s per state change) and hotkey press during live task require interactive re-verification.
+- DMN-01 PASS: HTTP 200 after reboot, uptime 8.6 s, AtLogOn task registered.
+- DMN-06 PASS: clean shutdown log (`daemon stopped`) confirmed with Ctrl+C on 2026-12-25.
+- DMN-08 PASS: HTTP 200, uptime 825.5 s continuous after sleep/wake on 2026-12-25.
+- DMN-10 PASS: all menu items work, state changes within 1 s, confirmed 2026-12-25.
+- DMN-11 PASS: kill-switch turns icon grey, paused.flag written, restart starts grey, Resume restores blue, confirmed 2026-12-25.
 
 ## Handoff notes
-- uv venv fully populated; `uv run pytest` passes.
-- `powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1` passes ruff + mypy + pytest (31/31).
-- onnxruntime 1.29.0, pystray 0.19.5, keyboard 0.13.5 installed in system Python.
+- Wave 1 fully verified PASS as of 2026-12-25; all 18 checks pass.
+- 41/41 tests passing; `check.ps1` passes ruff + mypy + pytest.
+- pystray, keyboard, pillow installed in both system Python 3.13 and uv venv 3.11.
+- Tray runs on main thread; asyncio daemon runs in background thread (`__main__.py`).
+- Keyboard hotkey runs in daemon thread to avoid conflicting with pystray message pump.
 - Runtime data lives in %LOCALAPPDATA%\Dory, never in the repo.
 - Secrets stored only in Windows Credential Manager (keyring).
-- Wave 1 re-verification (Prompt 12) remains FAIL; see docs/verification/wave-1.md.
 - Gate progress on VERIFY results, not on dates.
+- Resume block is in docs/DORY_BUILD_PROMPTS.md — paste it at the start of every new chat.
