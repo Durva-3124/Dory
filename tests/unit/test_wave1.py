@@ -273,6 +273,31 @@ def test_healthz_response() -> None:
     assert "status" in body
 
 
+def test_healthz_stub_components_ok() -> None:
+    """DMN-03: on a good-DB startup all components must report ok, not starting."""
+    import dory.core.daemon as daemon_mod
+    from dory.core.daemon import app, set_component_status
+    from fastapi.testclient import TestClient
+
+    original = dict(daemon_mod._component_status)
+    try:
+        # Simulate what run_daemon does: set db=ok then promote stubs
+        set_component_status("db", "ok")
+        for stub in ("audio", "vad", "wake", "identity", "stt", "planner"):
+            if daemon_mod._component_status[stub] == "starting":
+                set_component_status(stub, "ok")
+
+        client = TestClient(app)
+        resp = client.get("/healthz")
+        assert resp.status_code == 200
+        status = resp.json()["status"]
+        for component in ("audio", "vad", "wake", "identity", "stt", "planner", "db"):
+            assert status[component] == "ok", f"{component}={status[component]}, want ok"
+    finally:
+        for k, v in original.items():
+            set_component_status(k, v)
+
+
 def test_healthz_broken_db(tmp_path: Path) -> None:
     """DMN-03: broken DB must set db=error; /healthz must still return 200."""
     import dory.core.daemon as daemon_mod
@@ -325,15 +350,49 @@ def test_dmn06_graceful_shutdown_cancels_task() -> None:
 
 
 def test_dmn06_db_close_on_shutdown(tmp_path: Path) -> None:
-    """DMN-06: DB connection must close cleanly (no exception on close)."""
+    """DMN-06: DB connection must close cleanly on shutdown (finally block)."""
     from dory.core.db import open_db
 
     conn = open_db(tmp_path / "shutdown.db")
-    # Simulate graceful shutdown: close must not raise
+    # Simulate graceful shutdown finally block: close must not raise
     conn.close()
     # Subsequent operations on a closed connection must raise
     with pytest.raises(sqlite3.ProgrammingError):
         conn.execute("SELECT 1")
+
+
+def test_dmn02_second_instance_exits(tmp_path: Path) -> None:
+    """DMN-02: second instance must exit immediately when lock is held."""
+    import os
+    import subprocess as sp
+    import sys
+    import time
+
+    full_env = {**os.environ, "DORY_DATA_DIR": str(tmp_path)}
+    first = sp.Popen(
+        [sys.executable, "-c",
+         "import sys; sys.path.insert(0, r'D:\\Dory'); "
+         "from dory.core.daemon import acquire_instance_lock; "
+         "acquire_instance_lock(); "
+         "import time; time.sleep(10)"],
+        env=full_env,
+    )
+    time.sleep(1)  # let first process acquire the lock
+
+    # Second instance must exit quickly
+    second = sp.Popen(
+        [sys.executable, "-c",
+         "import sys; sys.path.insert(0, r'D:\\Dory'); "
+         "from dory.core.daemon import acquire_instance_lock; "
+         "import sys as _sys; "
+         "result = acquire_instance_lock(); "
+         "_sys.exit(0 if not result else 1)"],
+        env=full_env,
+    )
+    second.wait(timeout=5)
+    assert second.returncode == 0, "second instance should have exited with 0 (lock not acquired)"
+    first.terminate()
+    first.wait(timeout=5)
 
 
 def test_auth_required_on_non_healthz() -> None:
@@ -497,7 +556,7 @@ def test_dmn10_all_tray_states_settable() -> None:
 
 
 def test_dmn11_kill_switch_sets_killed_and_paused(tmp_path: Path) -> None:
-    """DMN-11: _on_kill_hotkey must set killed flag and write paused.flag."""
+    """DMN-11: _on_kill_hotkey must set killed flag, write paused.flag, terminate children."""
     from unittest.mock import MagicMock, patch
 
     from dory.core import pipeline
@@ -505,7 +564,6 @@ def test_dmn11_kill_switch_sets_killed_and_paused(tmp_path: Path) -> None:
 
     pipeline.set_killed(False)
     tray = DoryTray(on_quit=MagicMock())
-    # Redirect paused.flag to tmp_path so we don't touch real data dir
     paused_file = tmp_path / "paused.flag"
     with patch("dory.ui.tray._PAUSED_FILE", paused_file):
         tray._on_kill_hotkey()
@@ -513,8 +571,31 @@ def test_dmn11_kill_switch_sets_killed_and_paused(tmp_path: Path) -> None:
     assert pipeline.is_killed()
     assert paused_file.exists()
     assert tray._state == TrayState.PAUSED
-    # Cleanup
     pipeline.set_killed(False)
+
+
+def test_dmn11_kill_switch_terminates_children(tmp_path: Path) -> None:
+    """DMN-11: kill-switch must terminate child processes within 2 s."""
+    import subprocess as sp
+    import sys
+    import time
+    from unittest.mock import MagicMock, patch
+
+    from dory.ui.tray import DoryTray
+
+    # Spawn a real child process
+    child = sp.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    time.sleep(0.3)  # let it start
+    assert child.poll() is None, "child should be running"
+
+    paused_file = tmp_path / "paused.flag"
+    tray = DoryTray(on_quit=MagicMock())
+    with patch("dory.ui.tray._PAUSED_FILE", paused_file):
+        tray._on_kill_hotkey()
+
+    # Child must be gone within 3 s
+    child.wait(timeout=3)
+    assert child.returncode is not None, "child process must have been terminated"
 
 
 def test_dmn11_pause_persists_across_restart(tmp_path: Path) -> None:

@@ -7,6 +7,7 @@ Kill-switch: Ctrl+Alt+Shift+D — cancels all work, pauses listening.
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import threading
 from collections.abc import Callable
@@ -106,6 +107,26 @@ class DoryTray:
     def _on_kill_hotkey(self) -> None:
         log.warning("kill-switch activated", extra={"hotkey": _KILL_HOTKEY})
         set_killed(True)
+        # DMN-11: terminate all child processes of this process
+        try:
+            import os
+
+            import psutil
+
+            current = psutil.Process(os.getpid())
+            children = current.children(recursive=True)
+            for child in children:
+                with contextlib.suppress(psutil.NoSuchProcess):
+                    child.terminate()
+            # Give them a moment then kill any survivors
+            _, alive = psutil.wait_procs(children, timeout=2)
+            for child in alive:
+                with contextlib.suppress(psutil.NoSuchProcess):
+                    child.kill()
+            if children:
+                log.info("kill-switch terminated child processes", extra={"count": len(children)})
+        except Exception as exc:
+            log.error("kill-switch child termination error", extra={"error": str(exc)})
         _PAUSED_FILE.parent.mkdir(parents=True, exist_ok=True)
         _PAUSED_FILE.touch()
         self.set_state(TrayState.PAUSED)

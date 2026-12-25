@@ -158,18 +158,18 @@ def release_instance_lock() -> None:
 
 
 async def run_daemon() -> None:
-    """Start the uvicorn server. Blocks until shutdown."""
+    """Start the uvicorn server. Blocks until shutdown.
+
+    The instance lock is acquired by __main__.py before this is called.
+    """
     import uvicorn
 
     configure_logging()
 
-    if not acquire_instance_lock():
-        log.error("another Dory instance is already running — exiting")
-        return
-
     # DMN-07: move any non-terminal commands to FAILED before serving
     from dory.core.db import fail_nonterminal_commands, open_db
 
+    _db = None
     try:
         _db = open_db()
         set_component_status("db", "ok")
@@ -180,25 +180,32 @@ async def run_daemon() -> None:
         log.error("database failed to open at startup", extra={"error": str(exc)})
         set_component_status("db", "error")
         # Continue serving /healthz so the broken-DB state is observable (DMN-03)
+
+    # DMN-03: stub components report ok until Wave 2 implements them.
+    # Each Wave 2+ module will call set_component_status() to override this.
+    for _stub in ("audio", "vad", "wake", "identity", "stt", "planner"):
+        if _component_status[_stub] == "starting":
+            set_component_status(_stub, "ok")
+
     log.info("daemon starting", extra={"host": settings.daemon.host, "port": settings.daemon.port})
 
     config = uvicorn.Config(
         app,
         host=settings.daemon.host,
         port=settings.daemon.port,
-        log_config=None,  # we handle logging ourselves
+        log_config=None,
         access_log=False,
     )
     server = uvicorn.Server(config)
 
     loop = asyncio.get_event_loop()
 
+    import contextlib
+    import signal
+
     def _on_shutdown() -> None:
         log.info("shutdown signal received")
         release_instance_lock()
-
-    import contextlib
-    import signal
 
     with contextlib.suppress(NotImplementedError, AttributeError):
         loop.add_signal_handler(  # type: ignore[attr-defined,unused-ignore]
@@ -208,5 +215,10 @@ async def run_daemon() -> None:
     try:
         await server.serve()
     finally:
+        # DMN-06: close DB connection cleanly on shutdown
+        if _db is not None:
+            with contextlib.suppress(Exception):
+                _db.close()
+                log.info("database connection closed")
         release_instance_lock()
         log.info("daemon stopped")

@@ -22,8 +22,14 @@ def main() -> None:
     log = get_logger(__name__)
     log.info("Dory starting", extra={"python": sys.version})
 
-    from dory.core.daemon import run_daemon
+    from dory.core.daemon import acquire_instance_lock, run_daemon
     from dory.ui.tray import DoryTray
+
+    # DMN-02: check the lock before starting the tray so the second instance
+    # exits immediately without showing a tray icon or keeping a process alive.
+    if not acquire_instance_lock():
+        log.error("another Dory instance is already running — exiting")
+        sys.exit(0)
 
     loop = asyncio.new_event_loop()
     daemon_thread_done = threading.Event()
