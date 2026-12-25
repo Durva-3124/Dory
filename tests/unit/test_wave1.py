@@ -1,0 +1,283 @@
+"""tests/unit/test_wave1.py — Unit tests for P6–P11 (Wave 1 core modules)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+# ── P6: Config ───────────────────────────────────────────────────────────────
+
+
+def test_settings_defaults() -> None:
+    from dory.core.config import Settings
+
+    s = Settings()
+    assert s.daemon.host == "127.0.0.1"
+    assert s.audio.sample_rate == 16000
+    assert s.planner.max_steps == 6
+
+
+def test_settings_from_toml(tmp_path: Path) -> None:
+    toml = tmp_path / "config.toml"
+    toml.write_text("[daemon]\nport = 9999\n", encoding="utf-8")
+    from dory.core.config import load_settings
+
+    s = load_settings(toml)
+    assert s.daemon.port == 9999
+    assert s.daemon.host == "127.0.0.1"  # default preserved
+
+
+def test_settings_rejects_extra_keys(tmp_path: Path) -> None:
+    toml = tmp_path / "config.toml"
+    toml.write_text("[daemon]\nunknown_key = 1\n", encoding="utf-8")
+    from dory.core.config import load_settings
+
+    with pytest.raises((ValueError, Exception)):  # pydantic ValidationError
+        load_settings(toml)
+
+
+# ── P6: Logging ──────────────────────────────────────────────────────────────
+
+
+def test_jsonl_log_output(tmp_path: Path) -> None:
+    from dory.core import logging as dory_logging
+
+    # Reset configured flag for test isolation
+    dory_logging._configured = False
+    dory_logging.configure_logging(log_dir=tmp_path)
+
+    log = dory_logging.get_logger("test.wave1")
+    log.info("hello world")
+
+    log_file = tmp_path / "dory.log"
+    assert log_file.exists()
+    line = log_file.read_text(encoding="utf-8").strip().splitlines()[0]
+    record = json.loads(line)
+    assert record["msg"] == "hello world"
+    assert record["level"] == "INFO"
+    # Reset for other tests
+    dory_logging._configured = False
+    logging.getLogger().handlers.clear()
+
+
+def test_redaction(tmp_path: Path) -> None:
+    from dory.core import logging as dory_logging
+
+    dory_logging._configured = False
+    dory_logging.configure_logging(log_dir=tmp_path)
+
+    log = dory_logging.get_logger("test.redact")
+    log.info("api_key=supersecretvalue123456789012")
+
+    log_file = tmp_path / "dory.log"
+    content = log_file.read_text(encoding="utf-8")
+    assert "supersecretvalue" not in content
+    dory_logging._configured = False
+    logging.getLogger().handlers.clear()
+
+
+# ── P7: Database ─────────────────────────────────────────────────────────────
+
+
+def test_db_wal_mode(tmp_path: Path) -> None:
+    from dory.core.db import open_db
+
+    conn = open_db(tmp_path / "test.db")
+    mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+    assert mode == "wal"
+    conn.close()
+
+
+def test_db_tables_exist(tmp_path: Path) -> None:
+    from dory.core.db import open_db
+
+    conn = open_db(tmp_path / "test.db")
+    tables = {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    for expected in ("voice_profiles", "commands", "approvals", "audit_log", "memory_vectors"):
+        assert expected in tables, f"Missing table: {expected}"
+    conn.close()
+
+
+def test_db_migrations_idempotent(tmp_path: Path) -> None:
+    from dory.core.db import open_db
+
+    db = tmp_path / "test.db"
+    conn = open_db(db)
+    conn.close()
+    # Second open must not raise
+    conn2 = open_db(db)
+    conn2.close()
+
+
+def test_audit_log_append_only(tmp_path: Path) -> None:
+    from dory.core.db import insert_audit_event, open_db
+
+    conn = open_db(tmp_path / "test.db")
+    insert_audit_event(conn, command_id="cmd-1", event_type="test")
+    with pytest.raises((sqlite3.OperationalError, sqlite3.IntegrityError)):
+        conn.execute("UPDATE audit_log SET event_type = 'x' WHERE event_id = 1")
+    with pytest.raises((sqlite3.OperationalError, sqlite3.IntegrityError)):
+        conn.execute("DELETE FROM audit_log WHERE event_id = 1")
+    conn.close()
+
+
+def test_command_id_unique(tmp_path: Path) -> None:
+    from dory.core.db import open_db, upsert_command
+
+    conn = open_db(tmp_path / "test.db")
+    upsert_command(
+        conn,
+        command_id="dup",
+        source_device="test",
+        state="RECEIVED",
+        created_at="2024-01-01T00:00:00Z",
+        updated_at="2024-01-01T00:00:00Z",
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO commands (command_id, source_device, state, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ("dup", "test", "RECEIVED", "2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z"),
+        )
+    conn.close()
+
+
+def test_fail_nonterminal_commands(tmp_path: Path) -> None:
+    from dory.core.db import fail_nonterminal_commands, open_db, upsert_command
+
+    conn = open_db(tmp_path / "test.db")
+    upsert_command(
+        conn,
+        command_id="stuck",
+        source_device="test",
+        state="EXECUTING",
+        created_at="2024-01-01T00:00:00Z",
+        updated_at="2024-01-01T00:00:00Z",
+    )
+    count = fail_nonterminal_commands(conn)
+    assert count == 1
+    row = conn.execute("SELECT state FROM commands WHERE command_id = 'stuck'").fetchone()
+    assert row[0] == "FAILED"
+    conn.close()
+
+
+# ── P8: State machine ────────────────────────────────────────────────────────
+
+
+def test_legal_transitions() -> None:
+    from dory.core.state import CommandState, transition
+
+    assert transition(CommandState.RECEIVED, CommandState.GATED) == CommandState.GATED
+    assert transition(CommandState.GATED, CommandState.TRANSCRIBED) == CommandState.TRANSCRIBED
+    assert transition(CommandState.EXECUTING, CommandState.VERIFYING) == CommandState.VERIFYING
+    assert transition(CommandState.VERIFYING, CommandState.DONE) == CommandState.DONE
+
+
+def test_illegal_transition_raises() -> None:
+    from dory.core.state import CommandState, transition
+
+    with pytest.raises(ValueError):
+        transition(CommandState.RECEIVED, CommandState.DONE)
+    with pytest.raises(ValueError):
+        transition(CommandState.DONE, CommandState.RECEIVED)
+
+
+def test_terminal_states() -> None:
+    from dory.core.state import CommandState, is_terminal
+
+    for s in (
+        CommandState.DONE,
+        CommandState.REJECTED,
+        CommandState.FAILED,
+        CommandState.CANCELLED,
+    ):
+        assert is_terminal(s)
+    assert not is_terminal(CommandState.EXECUTING)
+
+
+def test_all_states_in_transition_table() -> None:
+    from dory.core import state as sm
+
+    for s in sm.CommandState:
+        assert s in sm._TRANSITIONS, f"State {s} missing from transition table"
+
+
+# ── P9: Daemon ───────────────────────────────────────────────────────────────
+
+
+def test_healthz_response() -> None:
+    """Test /healthz returns expected shape without starting a real server."""
+    from dory.core.daemon import app
+    from fastapi.testclient import TestClient
+
+    client = TestClient(app)
+    resp = client.get("/healthz")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "version" in body
+    assert "uptime_seconds" in body
+    assert "status" in body
+
+
+def test_auth_required_on_non_healthz() -> None:
+    from dory.core.daemon import app
+    from fastapi.testclient import TestClient
+
+    client = TestClient(app, raise_server_exceptions=False)
+    resp = client.get("/nonexistent")
+    assert resp.status_code == 401
+
+
+def test_wrong_token_rejected() -> None:
+    from dory.core.daemon import app
+    from fastapi.testclient import TestClient
+
+    client = TestClient(app, raise_server_exceptions=False)
+    resp = client.get("/nonexistent", headers={"Authorization": "Bearer wrongtoken"})
+    assert resp.status_code == 401
+
+
+def test_unexpected_origin_rejected() -> None:
+    from dory.core.daemon import app
+    from fastapi.testclient import TestClient
+
+    client = TestClient(app, raise_server_exceptions=False)
+    resp = client.get("/nonexistent", headers={"Origin": "http://evil.com"})
+    assert resp.status_code == 400
+
+
+# ── P10: Tray (import-only — cannot run GUI in CI) ───────────────────────────
+
+
+def test_tray_module_importable() -> None:
+    import dory.ui.tray as tray_mod
+
+    assert hasattr(tray_mod, "DoryTray")
+    assert hasattr(tray_mod, "TrayState")
+
+
+def test_tray_state_enum() -> None:
+    from dory.ui.tray import TrayState
+
+    states = {s.value for s in TrayState}
+    assert states == {"idle", "listening", "executing", "paused", "error"}
+
+
+# ── P11: Scripts exist ───────────────────────────────────────────────────────
+
+
+def test_install_task_script_exists() -> None:
+    p = Path(__file__).parent.parent.parent / "scripts" / "install_task.ps1"
+    assert p.exists()
+
+
+def test_uninstall_task_script_exists() -> None:
+    p = Path(__file__).parent.parent.parent / "scripts" / "uninstall_task.ps1"
+    assert p.exists()
