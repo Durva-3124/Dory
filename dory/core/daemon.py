@@ -178,9 +178,13 @@ async def run_daemon() -> None:
         log.info("shutdown signal received")
         release_instance_lock()
 
-    loop.add_signal_handler(  # type: ignore[attr-defined,unused-ignore]
-        __import__("signal").SIGTERM, _on_shutdown
-    ) if hasattr(loop, "add_signal_handler") else None
+    import contextlib
+    import signal
+
+    with contextlib.suppress(NotImplementedError, AttributeError):
+        loop.add_signal_handler(  # type: ignore[attr-defined,unused-ignore]
+            signal.SIGTERM, _on_shutdown
+        )
 
     try:
         await server.serve()
