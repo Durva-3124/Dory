@@ -4,7 +4,7 @@
 Wave 1 — Daemon spine
 
 ## Next prompt
-Prompt 12: VERIFY Wave 1 (re-verify after fixes)
+Resolve remaining Wave 1 verification failures before proceeding to Wave 2
 
 ## Prompt table
 
@@ -21,7 +21,7 @@ Prompt 12: VERIFY Wave 1 (re-verify after fixes)
 | 9 | Daemon and health endpoint | DONE | 70f6bbf | dory/core/daemon.py, dory/core/pipeline.py; /healthz, bearer auth, origin check, single-instance lock |
 | 10 | Tray and kill-switch | DONE | 70f6bbf | dory/ui/tray.py; 5 states, pystray menu, Ctrl+Alt+Shift+D hotkey, paused.flag persistence |
 | 11 | Start automatically at logon | DONE | 70f6bbf | scripts/install_task.ps1, scripts/uninstall_task.ps1; idempotent Task Scheduler registration |
-| 12 | VERIFY Wave 1 | FAIL→FIX | 73455e0 / cde6c60 | wave-1.md FAIL; fixes applied in cde6c60: DB-06 whitelist, DB-07 Fernet, DMN-04 echo route, DMN-07 startup recovery, DMN-09 battery params |
+| 12 | VERIFY Wave 1 | FAIL | 73455e0 / cde6c60 / this re-verification | docs/verification/wave-1.md; 12 PASS, 6 FAIL |
 | 13 | Microphone capture | TODO | — | — |
 | 14 | Voice activity detection | TODO | — | — |
 | 15 | Train the "hello dory" wake word | TODO | — | — |
@@ -65,18 +65,19 @@ Prompt 12: VERIFY Wave 1 (re-verify after fixes)
 - pytest-asyncio deprecation warning about `asyncio_default_fixture_loop_scope` — harmless.
 - mypy python_version set to 3.13; numpy/pystray/keyboard stubs suppressed via overrides.
 - pystray==0.19.5 and keyboard==0.13.5 installed in system Python; not yet in uv venv.
-- DMN-03/DMN-08: components report `starting` not `ok` — expected until Wave 2 audio/model stages are implemented.
+- DMN-03/DMN-08: components report `starting` not `ok` — expected until Wave 2 audio/model stages are implemented; broken-DB startup currently exits instead of reporting health.
 - DMN-06/DMN-10/DMN-11: graceful shutdown, tray state timing, and hotkey cancellation require interactive/integration tests not yet written.
+- DB-06: command column whitelist rejects unknown fields and metacharacter values round-trip safely, but validated column names are still interpolated into SQL, contrary to SPEC.md's literal zero-interpolation acceptance.
 
-## Manual checks waiting for me
-- Reboot check returned HTTP 200 within 60 seconds, but Dory was not started automatically (DMN-01 FAIL).
-- Sleep/wake check returned HTTP 200 at uptime 23.7 seconds, but audio remained `starting` (DMN-08 FAIL).
+## Manual check results
+- Reboot check: user reports HTTP 200 with daemon uptime 8.6 seconds after reboot; AtLogOn task is registered (DMN-01 PASS).
+- Sleep/wake check: user reports HTTP 200 at uptime 323.4 seconds, but audio remained `starting` (DMN-08 FAIL).
 
 ## Handoff notes
 - uv venv fully populated; `uv run pytest` passes.
-- check.ps1 uses system Python 3.13; passes ruff + mypy + pytest (27/27).
+- `powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1` passes ruff + mypy + pytest (31/31).
 - onnxruntime 1.29.0, pystray 0.19.5, keyboard 0.13.5 installed in system Python.
 - Runtime data lives in %LOCALAPPDATA%\Dory, never in the repo.
 - Secrets stored only in Windows Credential Manager (keyring).
-- Wave 1 VERIFY (Prompt 12) must be run in a fresh chat with a different model.
+- Wave 1 re-verification (Prompt 12) remains FAIL; see docs/verification/wave-1.md.
 - Gate progress on VERIFY results, not on dates.
