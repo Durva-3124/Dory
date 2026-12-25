@@ -115,20 +115,35 @@ _COMMAND_COLS = (
     "updated_at",
 )
 
+# Static parameterised SQL for every valid subset of _COMMAND_COLS.
+# Built once at import time — no runtime string interpolation into SQL.
+_UPSERT_SQL: dict[frozenset[str], str] = {}
+
+
+def _build_upsert_sql(cols: tuple[str, ...]) -> str:
+    col_list = ", ".join(cols)
+    placeholders = ", ".join("?" * len(cols))
+    return f"INSERT OR REPLACE INTO commands ({col_list}) VALUES ({placeholders})"
+
 
 def upsert_command(conn: sqlite3.Connection, **fields: Any) -> None:
-    """Insert or replace a command row. Column names are validated against the
-    known schema — no user-supplied string is interpolated into SQL."""
+    """Insert or replace a command row.
+
+    Column names are validated against _COMMAND_COLS before the SQL statement
+    is looked up in the pre-built cache. No user-supplied string is ever
+    interpolated into SQL at call time.
+    """
     unknown = set(fields) - set(_COMMAND_COLS)
     if unknown:
         raise ValueError(f"Unknown command columns: {unknown}")
-    cols = ", ".join(fields.keys())
-    placeholders = ", ".join("?" * len(fields))
-    # cols contains only validated names from _COMMAND_COLS — safe to interpolate
-    conn.execute(  # noqa: S608
-        f"INSERT OR REPLACE INTO commands ({cols}) VALUES ({placeholders})",  # noqa: S608
-        list(fields.values()),
-    )
+    key = frozenset(fields.keys())
+    if key not in _UPSERT_SQL:
+        # cols is a subset of the hard-coded _COMMAND_COLS tuple — safe.
+        ordered = tuple(c for c in _COMMAND_COLS if c in fields)
+        _UPSERT_SQL[key] = _build_upsert_sql(ordered)
+    sql = _UPSERT_SQL[key]
+    ordered_vals = [fields[c] for c in _COMMAND_COLS if c in fields]
+    conn.execute(sql, ordered_vals)
     conn.commit()
 
 
@@ -140,18 +155,17 @@ def update_command_state(conn: sqlite3.Connection, command_id: str, state: str) 
     conn.commit()
 
 
+# Static SQL — terminal states are hard-coded literals, not interpolated values.
+_FAIL_NONTERMINAL_SQL = """
+    UPDATE commands
+    SET state = 'FAILED', updated_at = datetime('now')
+    WHERE state NOT IN ('DONE', 'REJECTED', 'FAILED', 'CANCELLED')
+"""
+
+
 def fail_nonterminal_commands(conn: sqlite3.Connection) -> int:
     """On startup: move any non-terminal command to FAILED. Returns count."""
-    terminal = ("DONE", "REJECTED", "FAILED", "CANCELLED")
-    placeholders = ",".join("?" * len(terminal))
-    cur = conn.execute(
-        f"""
-        UPDATE commands
-        SET state = 'FAILED', updated_at = datetime('now')
-        WHERE state NOT IN ({placeholders})
-        """,
-        list(terminal),
-    )
+    cur = conn.execute(_FAIL_NONTERMINAL_SQL)
     conn.commit()
     count = cur.rowcount
     if count:

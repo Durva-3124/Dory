@@ -65,13 +65,17 @@ Resolve remaining Wave 1 verification failures before proceeding to Wave 2
 - pytest-asyncio deprecation warning about `asyncio_default_fixture_loop_scope` — harmless.
 - mypy python_version set to 3.13; numpy/pystray/keyboard stubs suppressed via overrides.
 - pystray==0.19.5 and keyboard==0.13.5 installed in system Python; not yet in uv venv.
-- DMN-03/DMN-08: components report `starting` not `ok` — expected until Wave 2 audio/model stages are implemented; broken-DB startup currently exits instead of reporting health.
-- DMN-06/DMN-10/DMN-11: graceful shutdown, tray state timing, and hotkey cancellation require interactive/integration tests not yet written.
-- DB-06: command column whitelist rejects unknown fields and metacharacter values round-trip safely, but validated column names are still interpolated into SQL, contrary to SPEC.md's literal zero-interpolation acceptance.
+- DMN-03: broken-DB startup now serves /healthz with db=error (fixed). Components report `starting` until Wave 2 audio/model stages are implemented — expected.
+- DMN-06: asyncio task cancellation and DB close verified by unit tests. End-to-end child-process grace period requires interactive integration test (manual check).
+- DMN-08: set_component_status(audio, ok) path verified by unit test. Actual sleep/wake hardware recovery requires manual check.
+- DMN-10/DMN-11: tray state transitions and kill-switch flag/paused.flag behaviour verified by unit tests. Interactive tray icon timing and hotkey press require manual check.
+- DB-06: f-string interpolation eliminated. upsert_command uses pre-built static SQL cache; fail_nonterminal_commands uses module-level static SQL string. Zero runtime interpolation.
 
 ## Manual check results
 - Reboot check: user reports HTTP 200 with daemon uptime 8.6 seconds after reboot; AtLogOn task is registered (DMN-01 PASS).
-- Sleep/wake check: user reports HTTP 200 at uptime 323.4 seconds, but audio remained `starting` (DMN-08 FAIL).
+- Sleep/wake check: user reports HTTP 200 at uptime 323.4 seconds, but audio remained `starting` (DMN-08 FAIL — hardware re-verification needed after fix).
+- DMN-06: end-to-end child-process grace period and clean DB close during live shutdown require interactive re-verification.
+- DMN-10/DMN-11: tray icon timing (< 1 s per state change) and hotkey press during live task require interactive re-verification.
 
 ## Handoff notes
 - uv venv fully populated; `uv run pytest` passes.

@@ -170,11 +170,16 @@ async def run_daemon() -> None:
     # DMN-07: move any non-terminal commands to FAILED before serving
     from dory.core.db import fail_nonterminal_commands, open_db
 
-    _db = open_db()
-    set_component_status("db", "ok")
-    recovered = fail_nonterminal_commands(_db)
-    if recovered:
-        log.warning("startup crash recovery", extra={"recovered": recovered})
+    try:
+        _db = open_db()
+        set_component_status("db", "ok")
+        recovered = fail_nonterminal_commands(_db)
+        if recovered:
+            log.warning("startup crash recovery", extra={"recovered": recovered})
+    except Exception as exc:
+        log.error("database failed to open at startup", extra={"error": str(exc)})
+        set_component_status("db", "error")
+        # Continue serving /healthz so the broken-DB state is observable (DMN-03)
     log.info("daemon starting", extra={"host": settings.daemon.host, "port": settings.daemon.port})
 
     config = uvicorn.Config(
