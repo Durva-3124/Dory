@@ -1,10 +1,10 @@
 # STATE.md
 
 ## Current wave
-Wave 0 — Foundation
+Wave 1 — Daemon spine
 
 ## Next prompt
-Prompt 6: Configuration and logging
+Prompt 12: VERIFY Wave 1
 
 ## Prompt table
 
@@ -15,12 +15,12 @@ Prompt 6: Configuration and logging
 | 3 | Check the machine and verify the stack | DONE | 554b04e | scripts/check_env.py run; docs/STACK.md written; decisions resolved |
 | 4 | Scaffold the repository | DONE | 8454e9a | dirs, pyproject.toml, .gitignore, smoke test, check.ps1; check.ps1 passes 4/4 |
 | 5 | VERIFY Wave 0 | DONE | 22d23b0 | wave-0.md committed; verdict FAIL (Check 2 + Check 7); fixes applied in follow-up |
-| 6 | Configuration and logging | TODO | — | — |
-| 7 | Database | TODO | — | — |
-| 8 | Command state machine | TODO | — | — |
-| 9 | Daemon and health endpoint | TODO | — | — |
-| 10 | Tray and kill-switch | TODO | — | — |
-| 11 | Start automatically at logon | TODO | — | — |
+| 6 | Configuration and logging | DONE | 70f6bbf | dory/core/config.py, dory/core/logging.py; settings defaults + TOML load + redaction tests pass |
+| 7 | Database | DONE | 70f6bbf | dory/core/db.py, migrations/001_initial_schema.sql; WAL, migrations, append-only triggers, crash recovery |
+| 8 | Command state machine | DONE | 70f6bbf | dory/core/state.py; 11 states, legal transition table, terminal states |
+| 9 | Daemon and health endpoint | DONE | 70f6bbf | dory/core/daemon.py, dory/core/pipeline.py; /healthz, bearer auth, origin check, single-instance lock |
+| 10 | Tray and kill-switch | DONE | 70f6bbf | dory/ui/tray.py; 5 states, pystray menu, Ctrl+Alt+Shift+D hotkey, paused.flag persistence |
+| 11 | Start automatically at logon | DONE | 70f6bbf | scripts/install_task.ps1, scripts/uninstall_task.ps1; idempotent Task Scheduler registration |
 | 12 | VERIFY Wave 1 | TODO | — | — |
 | 13 | Microphone capture | TODO | — | — |
 | 14 | Voice activity detection | TODO | — | — |
@@ -63,18 +63,17 @@ Prompt 6: Configuration and logging
 
 ## Known issues
 - pytest-asyncio deprecation warning about `asyncio_default_fixture_loop_scope` — harmless, will be addressed when async tests are added.
-- pyproject.toml build backend changed from uv_build to hatchling (committed c386daa).
+- mypy python_version set to 3.13 (matches actual interpreter); numpy/pystray/keyboard stubs suppressed via overrides.
+- pystray==0.19.5 and keyboard==0.13.5 added to pyproject.toml and installed in system Python; not yet in uv venv (add with `uv sync` when network allows).
 
 ## Manual checks waiting for me
 - None.
 
 ## Handoff notes
-- uv venv fully populated; `uv run pytest` passes 4/4.
-- check.ps1 still uses system Python 3.13; update to `uv run` in P6 if desired.
-- onnxruntime 1.29.0 installed; pyproject.toml reflects actual installed versions.
-- Wave 0 VERIFY (Prompt 5) must be run in a fresh chat with a different model.
-- Gate progress on VERIFY results, not on dates.
+- uv venv fully populated; `uv run pytest` passes.
+- check.ps1 uses system Python 3.13; passes ruff + mypy + pytest (27/27).
+- onnxruntime 1.29.0, pystray 0.19.5, keyboard 0.13.5 installed in system Python.
 - Runtime data lives in %LOCALAPPDATA%\Dory, never in the repo.
 - Secrets stored only in Windows Credential Manager (keyring).
-- Resume block is in docs/DORY_BUILD_PROMPTS.md — paste it at the start of every new chat.
-- check.ps1 exit code 0 = all pass; non-zero = step name and exit code printed.
+- Wave 1 VERIFY (Prompt 12) must be run in a fresh chat with a different model.
+- Gate progress on VERIFY results, not on dates.
