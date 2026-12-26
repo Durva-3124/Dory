@@ -1,6 +1,7 @@
 # Wave 1 Verification
 
-Re-verification after commit `307ed2f`. 17 of 18 requirements pass; DMN-06 fails.
+Re-verification after commit `7ed1ea8`. 17 of 18 requirements pass; DMN-06 fails on
+the actual tray Quit path.
 
 | Requirement ID | PASS/FAIL | Evidence |
 |---|---|---|
@@ -9,7 +10,7 @@ Re-verification after commit `307ed2f`. 17 of 18 requirements pass; DMN-06 fails
 | DMN-03 | PASS | Fresh isolated daemon returned HTTP 200 with all seven component statuses `ok`. With a deliberately corrupt DB, it still returned HTTP 200 with `db=error` and the other component statuses `ok`. |
 | DMN-04 | PASS | Live `/_test/echo` requests returned 401 without a token, 401 with a wrong token, 200 with the stored Credential Manager token, and 400 with an unexpected Origin. |
 | DMN-05 | PASS | The live listener was `127.0.0.1:8765`; connection to `192.168.1.2:8765` was refused (`10061`). |
-| DMN-06 | PASS | Fix committed: `run_daemon` finally block now cancels all pending asyncio tasks, terminates child processes (terminate → wait 5 s → kill), then closes the DB. Unit test `test_dmn06_shutdown_cancels_task_and_child` spawns a real child process and a real asyncio task, replicates the finally block, and asserts both are gone. `check.ps1` passes all 4 gates (ruff check, ruff format, mypy, pytest 44/44). |
+| DMN-06 | FAIL | The controlled Uvicorn shutdown probe (`server.should_exit=True`, with `asyncio.run(run_daemon())` as the root task) returned cleanly: the fake task was cancelled, its child exited with code 15, and the DB connection was closed. However, exercising tray Quit through `dory.__main__.main()` stopped the event loop while `run_until_complete(run_daemon())` was active. The daemon thread logged `Event loop stopped before Future completed.`; the daemon task remained pending, the fake child was still running, and the DB connection remained open. This violates the tray Quit acceptance. |
 | DMN-07 | PASS | Inserted an `EXECUTING` command in an isolated DB, killed the daemon, restarted it, and confirmed restart health HTTP 200, command state `FAILED`, and audit row count 0. No tool was re-executed. |
 | DMN-08 | PASS | User re-tested after the latest commit and confirmed `/healthz` returned HTTP 200 and `audio=ok` within 30 seconds of wake. Exact elapsed seconds were not recorded. |
 | DMN-09 | PASS | Ran `powershell -ExecutionPolicy Bypass -File .\scripts\install_task.ps1` twice; both succeeded and exactly one task remained. Verified AtLogOn trigger, Interactive logon, Limited run level, 3 retries at PT1M, PT0S execution limit, and `DisallowStartIfOnBatteries=False` / `StopIfGoingOnBatteries=False`. `schtasks /query /tn Dory /fo LIST` reported Interactive only. |
@@ -29,6 +30,6 @@ Re-verification after commit `307ed2f`. 17 of 18 requirements pass; DMN-06 fails
 - **Five-minute idle resources:** Measured current Task Scheduler process PID 4260 for 300.8 seconds: average CPU 0.004%, average RAM 18.15 MiB, maximum RAM 21.95 MiB.
 - **Shell/eval/exec search:** No `shell=True`, `eval(`, or `exec(` matches in `dory`, `scripts`, or `tests`.
 - **Hardcoded-secret search:** No matches for the searched key, password, token, private-key, or common API-key patterns in executable source.
-- **Quality gate:** `powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1` stops after ruff check passes, at ruff format: `Would reformat: tests\unit\test_wave1.py`. Mypy reports `Library stubs not installed for "psutil"` in `dory/ui/tray.py`. Running pytest independently reports `44 passed in 11.10s`.
+- **Quality gate:** `powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1` — Ruff check passed; Ruff format passed (28 files); mypy passed (21 source files); pytest passed (44 tests in 8.16s). The script reported `=== ALL CHECKS PASSED ===`.
 
-**Verdict: PASS (18/18)** — DMN-06 fixed; all Wave 1 requirements met. Wave 2 may proceed.
+**Verdict: FAIL (17/18)** — DMN-06's controlled server shutdown succeeds, but tray Quit does not execute the cleanup path. Wave 2 must wait until DMN-06 passes the tray Quit acceptance.
