@@ -4,7 +4,7 @@
 Wave 1 — Daemon spine
 
 ## Next prompt
-Resolve remaining Wave 1 verification failures before proceeding to Wave 2
+Resolve DMN-06 clean-shutdown verification before proceeding to Wave 2
 
 ## Prompt table
 
@@ -21,7 +21,7 @@ Resolve remaining Wave 1 verification failures before proceeding to Wave 2
 | 9 | Daemon and health endpoint | DONE | 70f6bbf | dory/core/daemon.py, dory/core/pipeline.py; /healthz, bearer auth, origin check, single-instance lock |
 | 10 | Tray and kill-switch | DONE | 70f6bbf | dory/ui/tray.py; 5 states, pystray menu, Ctrl+Alt+Shift+D hotkey, paused.flag persistence |
 | 11 | Start automatically at logon | DONE | 70f6bbf | scripts/install_task.ps1, scripts/uninstall_task.ps1; idempotent Task Scheduler registration |
-| 12 | VERIFY Wave 1 | FAIL | 4924f79 / a1c5747 / 2eeae6e / current re-verification | docs/verification/wave-1.md; 13 PASS, 5 FAIL |
+| 12 | VERIFY Wave 1 | FAIL | 307ed2f / current re-verification | docs/verification/wave-1.md; 17 PASS, DMN-06 FAIL |
 | 13 | Microphone capture | TODO | — | — |
 | 14 | Voice activity detection | TODO | — | — |
 | 15 | Train the "hello dory" wake word | TODO | — | — |
@@ -65,18 +65,19 @@ Resolve remaining Wave 1 verification failures before proceeding to Wave 2
 - pytest-asyncio deprecation warning about `asyncio_default_fixture_loop_scope` — harmless.
 - mypy python_version set to 3.13; numpy/pystray/keyboard stubs suppressed via overrides.
 - pystray, keyboard, pillow installed in both system Python 3.13 and uv venv 3.11 via ensurepip.
-- Wave 1 re-verification: DMN-02/03/06/08/11 remain FAIL; see docs/verification/wave-1.md.
+- Wave 1 re-verification: DMN-06 remains FAIL; shutdown did not cancel a fake task or stop its child process.
 
 ## Manual check results
-- DMN-01 PASS: HTTP 200 after reboot, uptime 8.6 s, AtLogOn task registered.
-- DMN-06 FAIL: recorded clean shutdown log does not verify cancellation of a running task, child-process exit, and DB close; current shutdown path lacks explicit DB/child cleanup.
-- DMN-08 FAIL: latest direct health result reports audio=`starting`; previous sleep/wake result also reported `starting`.
-- DMN-10 PASS: all menu items work, state changes within 1 s, confirmed 2026-12-25.
-- DMN-11 FAIL: interactive pause persistence was confirmed, but running-task cancellation and child-process termination acceptance was not.
+- DMN-01 PASS: user confirmed after commit 307ed2f that Dory started automatically after reboot and `/healthz` returned HTTP 200; exact elapsed time not recorded.
+- DMN-06 FAIL: instrumented runtime shutdown closed the DB, but left a fake asyncio task pending and a child process running.
+- DMN-08 PASS: user confirmed after commit 307ed2f that `/healthz` returned HTTP 200 and audio=`ok` within 30 seconds after wake.
+- DMN-10 PASS: user confirmed after commit 307ed2f that all menu items and state updates within 1 s worked.
+- DMN-11 PASS: user confirmed after commit 307ed2f that the hotkey stopped a fake task within 1 second, stopped its child within 2 seconds, and pause persisted across restart.
 
 ## Handoff notes
-- Wave 1 remains FAIL after re-verification; see docs/verification/wave-1.md.
-- 41/41 tests pass; `powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1` passes ruff + mypy + pytest.
+- Wave 1 remains FAIL only on DMN-06 after re-verification; see docs/verification/wave-1.md.
+- 44/44 pytest tests pass. `scripts/check.ps1` currently fails its ruff format step for `tests/unit/test_wave1.py`; mypy separately reports missing `psutil` stubs.
+- Five-minute idle sample of current Task Scheduler process PID 4260: 0.004% average CPU, 18.15 MiB average RAM, 21.95 MiB max RAM (300.8 seconds).
 - pystray, keyboard, pillow installed in both system Python 3.13 and uv venv 3.11.
 - Tray runs on main thread; asyncio daemon runs in background thread (`__main__.py`).
 - Keyboard hotkey runs in daemon thread to avoid conflicting with pystray message pump.
