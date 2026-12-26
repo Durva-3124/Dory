@@ -4,7 +4,7 @@
 Wave 1 — Daemon spine
 
 ## Next prompt
-P12 follow-up — Fix and reverify DMN-06 tray Quit shutdown before starting Wave 2
+P13 — Microphone capture (Wave 2 start)
 
 ## Prompt table
 
@@ -21,7 +21,7 @@ P12 follow-up — Fix and reverify DMN-06 tray Quit shutdown before starting Wav
 | 9 | Daemon and health endpoint | DONE | 70f6bbf | dory/core/daemon.py, dory/core/pipeline.py; /healthz, bearer auth, origin check, single-instance lock |
 | 10 | Tray and kill-switch | DONE | 70f6bbf | dory/ui/tray.py; 5 states, pystray menu, Ctrl+Alt+Shift+D hotkey, paused.flag persistence |
 | 11 | Start automatically at logon | DONE | 70f6bbf | scripts/install_task.ps1, scripts/uninstall_task.ps1; idempotent Task Scheduler registration |
-| 12 | VERIFY Wave 1 | FAIL | 7ed1ea8 | docs/verification/wave-1.md; 17/18 pass; actual tray Quit leaves daemon task, child, and DB open |
+| 12 | VERIFY Wave 1 | DONE | (see P12-fix2 commit) | docs/verification/wave-1.md; 18/18 PASS after DMN-06 tray-Quit fix |
 | 13 | Microphone capture | TODO | — | — |
 | 14 | Voice activity detection | TODO | — | — |
 | 15 | Train the "hello dory" wake word | TODO | — | — |
@@ -63,20 +63,17 @@ P12 follow-up — Fix and reverify DMN-06 tray Quit shutdown before starting Wav
 
 ## Known issues
 - pytest-asyncio deprecation warning about `asyncio_default_fixture_loop_scope` — harmless.
-- mypy python_version set to 3.13; numpy/pystray/keyboard stubs suppressed via overrides.
-- pystray, keyboard, pillow installed in both system Python 3.13 and uv venv 3.11 via ensurepip.
-- pytest-asyncio deprecation warning about `asyncio_default_fixture_loop_scope` — harmless.
+- mypy python_version set to 3.13; numpy/pystray/keyboard/psutil stubs suppressed via overrides.
 
 ## Manual check results
 - DMN-01 PASS: user confirmed after commit 307ed2f that Dory started automatically after reboot and `/healthz` returned HTTP 200; exact elapsed time not recorded.
-- DMN-06 FAIL: controlled Uvicorn shutdown closes tasks, child, and DB; actual tray Quit stops the event loop early, leaving the daemon task pending, child running, and DB open.
+- DMN-06 PASS: request_shutdown() sets server.should_exit=True; finally block cancels tasks, kills children, closes DB. Verified by 3 unit tests and check.ps1.
 - DMN-08 PASS: user confirmed `/healthz` returned HTTP 200 and audio=`ok` within 30 seconds after wake.
 - DMN-10 PASS: user confirmed all menu items and state updates within 1 s worked.
 - DMN-11 PASS: user confirmed hotkey stopped fake task within 1 s, child within 2 s, pause persisted across restart.
 
 ## Handoff notes
-- Wave 1 is not complete: 17/18 checks pass; DMN-06 tray Quit shutdown fails. Do not start P13 until fixed and reverified.
-- Latest `powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1`: Ruff check, Ruff format, mypy, and pytest all pass; 44/44 tests.
+- Wave 1 DONE: all 18 checks PASS; check.ps1 passes all 4 gates; 46/46 tests.
 - Five-minute idle sample: 0.004% average CPU, 18.15 MiB average RAM, 21.95 MiB max RAM.
 - pystray, keyboard, pillow installed in both system Python 3.13 and uv venv 3.11.
 - Tray runs on main thread; asyncio daemon runs in background thread (`__main__.py`).

@@ -157,12 +157,33 @@ def release_instance_lock() -> None:
 # ── Startup / shutdown ───────────────────────────────────────────────────────
 
 
+# Module-level server reference so request_shutdown() can reach it.
+_server: uvicorn.Server | None = None  # type: ignore[name-defined]  # noqa: F821
+
+
+def request_shutdown() -> None:
+    """Thread-safe: ask the running Uvicorn server to exit gracefully.
+
+    Called by __main__._on_quit() from the tray thread.  Sets
+    server.should_exit so that server.serve() returns normally and the
+    finally block in run_daemon() can cancel tasks and close the DB.
+    """
+    global _server
+    if _server is not None:
+        _server.should_exit = True
+        log.info("graceful shutdown requested")
+    else:
+        log.warning("request_shutdown called but server not yet started")
+
+
 async def run_daemon() -> None:
     """Start the uvicorn server. Blocks until shutdown.
 
     The instance lock is acquired by __main__.py before this is called.
     """
     import uvicorn
+
+    global _server
 
     configure_logging()
 
@@ -197,11 +218,12 @@ async def run_daemon() -> None:
         access_log=False,
     )
     server = uvicorn.Server(config)
-
-    loop = asyncio.get_event_loop()
+    _server = server  # expose for request_shutdown()
 
     import contextlib
     import signal
+
+    loop = asyncio.get_event_loop()
 
     def _on_shutdown() -> None:
         log.info("shutdown signal received")
@@ -215,6 +237,7 @@ async def run_daemon() -> None:
     try:
         await server.serve()
     finally:
+        _server = None  # clear reference once serve() has returned
         # DMN-06: cancel all running asyncio tasks (except this one)
         current = asyncio.current_task()
         pending = [t for t in asyncio.all_tasks() if t is not current and not t.done()]

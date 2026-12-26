@@ -388,6 +388,36 @@ def test_dmn06_shutdown_cancels_task_and_child(tmp_path: Path) -> None:
         pass  # already gone — correct
 
 
+def test_dmn06_request_shutdown_sets_server_should_exit() -> None:
+    """DMN-06 tray-Quit path: request_shutdown() must set server.should_exit=True
+    so server.serve() returns normally and the finally block runs."""
+    from unittest.mock import MagicMock
+
+    import dory.core.daemon as daemon_mod
+
+    mock_server = MagicMock()
+    mock_server.should_exit = False
+    original = daemon_mod._server
+    try:
+        daemon_mod._server = mock_server  # type: ignore[assignment]
+        daemon_mod.request_shutdown()
+        assert mock_server.should_exit is True
+    finally:
+        daemon_mod._server = original
+
+
+def test_dmn06_request_shutdown_no_server_does_not_raise() -> None:
+    """request_shutdown() with no server running must not raise."""
+    import dory.core.daemon as daemon_mod
+
+    original = daemon_mod._server
+    try:
+        daemon_mod._server = None
+        daemon_mod.request_shutdown()  # must not raise
+    finally:
+        daemon_mod._server = original
+
+
 def test_dmn06_db_close_on_shutdown(tmp_path: Path) -> None:
     """DMN-06: DB connection must close cleanly on shutdown (finally block)."""
     from dory.core.db import open_db

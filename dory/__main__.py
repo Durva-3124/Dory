@@ -22,7 +22,7 @@ def main() -> None:
     log = get_logger(__name__)
     log.info("Dory starting", extra={"python": sys.version})
 
-    from dory.core.daemon import acquire_instance_lock, run_daemon
+    from dory.core.daemon import acquire_instance_lock, request_shutdown, run_daemon
     from dory.ui.tray import DoryTray
 
     # DMN-02: check the lock before starting the tray so the second instance
@@ -44,9 +44,15 @@ def main() -> None:
             daemon_thread_done.set()
 
     def _on_quit() -> None:
-        """Called by tray Quit or kill-switch — stop the asyncio loop."""
-        log.info("quit requested — stopping daemon loop")
-        loop.call_soon_threadsafe(loop.stop)
+        """Called by tray Quit — signal Uvicorn to exit gracefully.
+
+        Sets server.should_exit so server.serve() returns normally and
+        run_daemon()'s finally block cancels tasks, kills children, and
+        closes the DB before the event loop ends.  Never calls loop.stop()
+        directly, which would abort the coroutine mid-flight.
+        """
+        log.info("quit requested — requesting graceful shutdown")
+        request_shutdown()
 
     tray = DoryTray(on_quit=_on_quit)
 
@@ -60,9 +66,10 @@ def main() -> None:
     except Exception as exc:
         log.error("tray error", extra={"error": str(exc)})
     finally:
-        # Tray exited (Quit clicked or exception) — ensure daemon stops too
-        loop.call_soon_threadsafe(loop.stop)
-        daemon_thread.join(timeout=10)
+        # Tray exited — ensure daemon has stopped (request_shutdown already
+        # called; this is a safety net for unexpected tray exceptions).
+        request_shutdown()
+        daemon_thread.join(timeout=15)
         log.info("Dory exited")
 
 
