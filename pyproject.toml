@@ -55,7 +55,7 @@ warn_return_any = true
 files = ["dory"]
 
 [[tool.mypy.overrides]]
-module = ["keyboard", "pystray", "pystray.*", "numpy", "numpy.*"]
+module = ["keyboard", "pystray", "pystray.*", "numpy", "numpy.*", "psutil"]
 ignore_missing_imports = true
 ignore_errors = true
 

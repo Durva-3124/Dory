@@ -215,7 +215,34 @@ async def run_daemon() -> None:
     try:
         await server.serve()
     finally:
-        # DMN-06: close DB connection cleanly on shutdown
+        # DMN-06: cancel all running asyncio tasks (except this one)
+        current = asyncio.current_task()
+        pending = [t for t in asyncio.all_tasks() if t is not current and not t.done()]
+        if pending:
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            log.info("cancelled pending tasks", extra={"count": len(pending)})
+
+        # DMN-06: terminate child processes
+        try:
+            import psutil
+
+            current_proc = psutil.Process()
+            children = current_proc.children(recursive=True)
+            if children:
+                for child in children:
+                    with contextlib.suppress(psutil.NoSuchProcess):
+                        child.terminate()
+                _, alive = psutil.wait_procs(children, timeout=5)
+                for child in alive:
+                    with contextlib.suppress(psutil.NoSuchProcess):
+                        child.kill()
+                log.info("terminated child processes", extra={"count": len(children)})
+        except Exception as exc:
+            log.warning("child process cleanup error", extra={"error": str(exc)})
+
+        # DMN-06: close DB connection cleanly
         if _db is not None:
             with contextlib.suppress(Exception):
                 _db.close()

@@ -327,26 +327,65 @@ def test_healthz_broken_db(tmp_path: Path) -> None:
             set_component_status(k, v)
 
 
-def test_dmn06_graceful_shutdown_cancels_task() -> None:
-    """DMN-06: shutdown must cancel running asyncio tasks cleanly."""
+def test_dmn06_shutdown_cancels_task_and_child(tmp_path: Path) -> None:
+    """DMN-06: shutdown finally block must cancel pending asyncio tasks and
+    terminate child processes."""
     import asyncio
+    import subprocess as sp
+    import sys
+    import time
+
+    import psutil  # type: ignore[import-untyped]
 
     cancelled: list[bool] = []
+    child_proc: list[sp.Popen[bytes]] = []
 
-    async def _run() -> None:
-        task = asyncio.create_task(_long_work())
-        await asyncio.sleep(0)  # let task start
-        task.cancel()
+    async def _fake_work() -> None:
+        proc = sp.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        child_proc.append(proc)
         try:
-            await task
+            await asyncio.sleep(60)
         except asyncio.CancelledError:
             cancelled.append(True)
+            raise
 
-    async def _long_work() -> None:
-        await asyncio.sleep(60)
+    async def _run_with_shutdown() -> None:
+        import contextlib
 
-    asyncio.run(_run())
-    assert cancelled == [True]
+        asyncio.ensure_future(_fake_work())
+        await asyncio.sleep(0.2)  # let child spawn
+
+        # --- replicate run_daemon's finally block ---
+        current = asyncio.current_task()
+        pending = [t for t in asyncio.all_tasks() if t is not current and not t.done()]
+        for t in pending:
+            t.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+
+        # terminate children (same code as run_daemon finally)
+        current_proc = psutil.Process()
+        children = current_proc.children(recursive=True)
+        if children:
+            for child in children:
+                with contextlib.suppress(psutil.NoSuchProcess):  # type: ignore[attr-defined]
+                    child.terminate()
+            _, alive = psutil.wait_procs(children, timeout=5)  # type: ignore[attr-defined]
+            for child in alive:
+                with contextlib.suppress(psutil.NoSuchProcess):  # type: ignore[attr-defined]
+                    child.kill()
+
+    asyncio.run(_run_with_shutdown())
+
+    assert cancelled == [True], "asyncio task must have been cancelled"
+    assert child_proc, "child process must have been spawned"
+    # Give OS a moment then verify child is gone
+    time.sleep(0.3)
+    try:
+        psutil.Process(child_proc[0].pid)
+        # If we get here the process still exists — check if it's a zombie/dead
+        assert child_proc[0].poll() is not None, "child process must have been terminated"
+    except psutil.NoSuchProcess:  # type: ignore[attr-defined]
+        pass  # already gone — correct
 
 
 def test_dmn06_db_close_on_shutdown(tmp_path: Path) -> None:
@@ -354,9 +393,7 @@ def test_dmn06_db_close_on_shutdown(tmp_path: Path) -> None:
     from dory.core.db import open_db
 
     conn = open_db(tmp_path / "shutdown.db")
-    # Simulate graceful shutdown finally block: close must not raise
     conn.close()
-    # Subsequent operations on a closed connection must raise
     with pytest.raises(sqlite3.ProgrammingError):
         conn.execute("SELECT 1")
 
@@ -370,23 +407,29 @@ def test_dmn02_second_instance_exits(tmp_path: Path) -> None:
 
     full_env = {**os.environ, "DORY_DATA_DIR": str(tmp_path)}
     first = sp.Popen(
-        [sys.executable, "-c",
-         "import sys; sys.path.insert(0, r'D:\\Dory'); "
-         "from dory.core.daemon import acquire_instance_lock; "
-         "acquire_instance_lock(); "
-         "import time; time.sleep(10)"],
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.path.insert(0, r'D:\\Dory'); "
+            "from dory.core.daemon import acquire_instance_lock; "
+            "acquire_instance_lock(); "
+            "import time; time.sleep(10)",
+        ],
         env=full_env,
     )
     time.sleep(1)  # let first process acquire the lock
 
     # Second instance must exit quickly
     second = sp.Popen(
-        [sys.executable, "-c",
-         "import sys; sys.path.insert(0, r'D:\\Dory'); "
-         "from dory.core.daemon import acquire_instance_lock; "
-         "import sys as _sys; "
-         "result = acquire_instance_lock(); "
-         "_sys.exit(0 if not result else 1)"],
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.path.insert(0, r'D:\\Dory'); "
+            "from dory.core.daemon import acquire_instance_lock; "
+            "import sys as _sys; "
+            "result = acquire_instance_lock(); "
+            "_sys.exit(0 if not result else 1)",
+        ],
         env=full_env,
     )
     second.wait(timeout=5)
