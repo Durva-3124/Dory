@@ -577,3 +577,167 @@ consistent with the fail-closed principle.
 fallback, a quota exhaustion at 9 AM would make Dory non-functional for the rest of the
 day. Groq provides fast inference on Llama models with a generous free tier. Both
 providers are configured in `config.toml`; the fallback is automatic.
+
+---
+
+## Part 6 — What has been built so far
+
+### Wave 0 — Foundation (Prompts 1–5) ✅ DONE
+
+Wave 0 established the governance and specification before writing any application code.
+
+**P1 — Source of truth**
+Created the five governance files: `AGENTS.md` (11 rules), `STATE.md` (50-prompt table),
+`DECISIONS.md` (decision log), `CLAUDE.md` and `.cursorrules` (both point AI agents to
+AGENTS.md). Committed as `e503005`.
+
+**P2 — Specification**
+Created `SPEC.md` (50+ requirements across 9 categories with acceptance criteria),
+`ARCHITECTURE.md` (8-stage pipeline, module map, data flow, trust boundaries), and
+`SCHEMAS.md` (5 database tables + 5 Pydantic models + CommandState enum).
+Committed as `55f3d64`.
+
+**P3 — Environment check**
+Wrote `scripts/check_env.py` (stdlib only, no dependencies) to report the machine state.
+Found: Windows 11, i5-5300U, 16 GB RAM, Python 3.13.12 system + 3.11.18 uv-managed,
+git 2.53.0, uv 0.14.0 via WinGet. Verified all 13 packages on PyPI. Wrote `docs/STACK.md`.
+Key findings: onnxruntime 1.29.0 installed, FastMCP is the correct class name (not
+MCPServer), pydantic must be ≥2.12.0 for mcp 2.4.1. Committed as `554b04e`.
+
+**P4 — Scaffold**
+Created all directories (`dory/{core,audio,identity,stt,planner,policy,memory,tools/servers,
+execution,ui}`, `tests/{unit,integration,fixtures}`), all `__init__.py` stubs,
+`pyproject.toml` (hatchling build backend, Wave 1 pins), `.gitignore`, `tests/unit/test_smoke.py`
+(4 smoke tests), `scripts/check.ps1`. All 4 smoke tests pass. Committed as `8454e9a`.
+
+**P5 — VERIFY Wave 0**
+Independent audit of Wave 0. Initial verdict: FAIL (Check 2: SPEC invented exact design
+values not in README; Check 7: STATE.md missing commit hashes). Three rounds of fixes:
+- Softened exact values (timeouts, sizes, retry counts) to "configured" language
+- Added DECISIONS.md entries #12–16 to source requirements that had no README basis
+- Added commit hashes to STATE.md
+Final verdict: PASS. Committed as `dd51c8e`.
+
+---
+
+### Wave 1 — Daemon spine (Prompts 6–12) ✅ DONE
+
+Wave 1 built the always-on background daemon: configuration, database, state machine,
+HTTP API, system tray, and Task Scheduler registration.
+
+**P6 — Configuration and logging** (`dory/core/config.py`, `dory/core/logging.py`)
+
+`config.py` loads settings from `%LOCALAPPDATA%\Dory\config.toml` using stdlib `tomllib`
+and Pydantic models. Every section (audio, identity, planner, tools, safety, logging,
+daemon) has safe defaults so the daemon works on first run with no config file. All
+sections use `extra="forbid"` — unknown keys in config.toml raise a validation error.
+
+`logging.py` implements a JSONL rotating logger. Every log line is a JSON object with
+`ts`, `level`, `logger`, `msg`, and any extra fields. Secrets are automatically redacted
+before writing: API keys, base64-ish long strings, and the user's home directory path
+are replaced with `[REDACTED]`. Logs rotate at a configured size, keeping a configured
+number of backup files, stored in `%LOCALAPPDATA%\Dory\logs\`.
+
+**P7 — Database** (`dory/core/db.py`, `migrations/001_initial_schema.sql`)
+
+`db.py` opens (or creates) the SQLite database, applies numbered migrations, and
+provides parameterised query functions. Column names in `upsert_command` are validated
+against a whitelist before any interpolation — unknown column names raise `ValueError`.
+
+`001_initial_schema.sql` creates all 5 tables:
+- `voice_profiles` — encrypted speaker embeddings (no raw audio)
+- `commands` — one row per voice command, with state and scores
+- `approvals` — one row per Tier 2 approval request
+- `audit_log` — append-only (UPDATE and DELETE blocked by triggers)
+- `memory_vectors` — sqlite-vec vector store (Wave 5)
+
+**P8 — Command state machine** (`dory/core/state.py`)
+
+Defines the 11 `CommandState` values and a legal transition table. The `transition()`
+function raises `ValueError` on any illegal transition. Terminal states (DONE, REJECTED,
+FAILED, CANCELLED) have no outgoing transitions. This makes invalid state changes
+impossible at runtime.
+
+**P9 — Daemon and health endpoint** (`dory/core/daemon.py`, `dory/core/pipeline.py`)
+
+`daemon.py` is the FastAPI application. Key features:
+- `/healthz` — public, returns version, uptime, and component status dict
+- `/_test/echo` — authenticated, returns `{"ok": true}` (used for auth verification)
+- Auth middleware — checks bearer token for all non-health routes; checks Origin header
+  for browser CSRF defence
+- Single-instance lock — `msvcrt.locking` on `daemon.lock` prevents two instances
+- Startup crash recovery — calls `fail_nonterminal_commands()` before serving
+- `db` component marked `ok` after successful database open
+
+`pipeline.py` is the 8-stage orchestrator stub. The state machine and kill-switch checks
+are wired. Each stage is a stub that raises `PipelineError` — stages will be filled in
+by Wave 2–6 prompts.
+
+**P10 — Tray and kill-switch** (`dory/ui/tray.py`)
+
+`tray.py` uses pystray to show a coloured circle in the system tray. Five states map to
+five colours: idle (blue), listening (green), executing (orange), paused (grey),
+error (red). The menu has: Pause, Resume, Stop current action, Open logs, Quit.
+
+The global kill-switch (`Ctrl+Alt+Shift+D`) is registered via the `keyboard` library in
+a daemon thread. When pressed: sets `_killed = True` in the pipeline, writes
+`paused.flag` to `%LOCALAPPDATA%\Dory\`, and changes the tray icon to paused. The
+`paused.flag` file persists across restarts — on startup, if the file exists, the daemon
+starts in paused state.
+
+**P11 — Task Scheduler** (`scripts/install_task.ps1`, `scripts/uninstall_task.ps1`)
+
+`install_task.ps1` registers a Task Scheduler task named "Dory". It is idempotent —
+deletes the existing task first if present, then re-registers. Settings: trigger at
+logon of the current user, interactive token (not Session 0), standard privileges,
+restart on failure 3 times at 1-minute intervals, no execution time limit, runs on
+battery (`-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries`).
+
+The script auto-detects the Python interpreter: uses `.venv\Scripts\pythonw.exe` if the
+venv exists, otherwise falls back to system `pythonw.exe`. `pythonw.exe` runs without a
+console window.
+
+**P12 — VERIFY Wave 1**
+
+Three rounds of verification. Key fixes applied:
+- `DB-06`: `upsert_command` now validates column names against `_COMMAND_COLS` whitelist
+- `DB-07`: `dory/core/crypto.py` — Fernet encrypt/decrypt for embeddings, key in
+  Windows Credential Manager, wrong key raises `InvalidToken`
+- `DMN-04`: Added `/_test/echo` authenticated route
+- `DMN-07`: `run_daemon()` calls `fail_nonterminal_commands()` at startup
+- `DMN-09`: Fixed `DisallowStartIfOnBatteries` → `AllowStartIfOnBatteries` (correct
+  PowerShell parameter name for this Windows version)
+- `daemon.py`: Wrapped `loop.add_signal_handler()` in `contextlib.suppress(NotImplementedError)`
+  — Windows raises `NotImplementedError` even though the method exists
+
+Final test count: **31 tests, all passing**.
+
+---
+
+### What is NOT built yet
+
+Everything from Wave 2 onwards is stubbed (directory and `__init__.py` exist, no
+implementation):
+
+| Module | Status | Wave |
+|---|---|---|
+| `dory/audio/capture.py` | Stub | Wave 2 (P13) |
+| `dory/audio/vad.py` | Stub | Wave 2 (P14) |
+| `dory/audio/wake.py` | Stub | Wave 2 (P16) |
+| `dory/stt/whisper.py` | Stub | Wave 2 (P17) |
+| `dory/identity/embedder.py` | Stub | Wave 3 (P19) |
+| `dory/identity/verify.py` | Stub | Wave 3 (P21) |
+| `dory/identity/antispoof.py` | Stub | Wave 3 (P22) |
+| `dory/planner/llm.py` | Stub | Wave 4 (P26) |
+| `dory/planner/schema.py` | Stub | Wave 4 (P27) |
+| `dory/planner/planner.py` | Stub | Wave 4 (P32) |
+| `dory/policy/engine.py` | Stub | Wave 4 (P28) |
+| `dory/policy/approval.py` | Stub | Wave 6 (P39) |
+| `dory/memory/store.py` | Stub | Wave 5 (P34) |
+| `dory/tools/host.py` | Stub | Wave 4 (P29) |
+| `dory/tools/servers/files.py` | Stub | Wave 4 (P30) |
+| `dory/tools/servers/system.py` | Stub | Wave 4 (P31) |
+| `dory/tools/servers/browser.py` | Stub | Wave 6 (P40) |
+| `dory/execution/uia.py` | Stub | Wave 6 (P42) |
+| `dory/execution/verifier.py` | Stub | Wave 6 (P43) |
+| `dory/ui/tts.py` | Stub | Wave 6 (P44) |
