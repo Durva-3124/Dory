@@ -402,3 +402,178 @@ UP, B, C4, SIM rule sets.
 **Why mypy strict mode?** Strict mode catches missing type annotations, implicit Any
 types, and return type mismatches. It prevents a whole class of runtime errors before
 they happen. The mypy target is Python 3.13 (matching the actual interpreter).
+
+---
+
+## Part 5 — Every decision explained in plain English
+
+These are the 16 entries in DECISIONS.md, explained in plain English with the full
+context of why each choice was made.
+
+### Decision 1 — Task Scheduler, not a Windows Service
+
+**What:** Dory starts at logon via Windows Task Scheduler, not as a Windows Service.
+
+**Why:** A Windows Service runs in a special isolated session (Session 0) that is
+completely separate from your desktop. It cannot access the microphone, show a system
+tray icon, or interact with desktop windows. Since Dory needs all three, a Service is
+the wrong tool. Task Scheduler with "trigger at logon, interactive token" runs in your
+desktop session with full access to your hardware and UI.
+
+**Script:** `scripts/install_task.ps1` registers the task. It is idempotent (safe to
+run twice). Settings: standard privileges (never elevated), restart on failure 3 times
+at 1-minute intervals, no execution time limit, runs on battery.
+
+### Decision 2 — ECAPA-TDNN via ONNX, not SpeechBrain or PyTorch
+
+**What:** Speaker verification uses the ECAPA-TDNN model exported to ONNX format and
+run via onnxruntime.
+
+**Why:** SpeechBrain (the most popular ECAPA-TDNN library) requires PyTorch. PyTorch
+alone uses ~2 GB of RAM at import time. On a machine with an 8 GB RAM budget for Dory,
+loading PyTorch would leave almost nothing for the rest of the system. By exporting the
+model to ONNX once (in a Colab notebook) and running it via onnxruntime, we get the same
+accuracy with a fraction of the memory footprint.
+
+### Decision 3 — Anti-spoof is advisory, not a hard gate
+
+**What:** The AASIST-L anti-spoof model produces a score that contributes to the risk
+tier but does not alone block execution.
+
+**Why:** AASIST-L and similar models are trained mainly on synthetic speech (TTS clones).
+They are not reliable at detecting replays of real voice (someone playing a recording of
+your voice through a phone speaker). Blocking execution solely on the anti-spoof score
+would create false rejections for legitimate commands while still being bypassable by a
+determined attacker with a good recording. The safer design: anti-spoof is one signal
+among several, and Tier 2 actions always require an on-screen click regardless of the
+spoof score.
+
+### Decision 4 — Cloud LLM (Gemini free tier), not a local LLM
+
+**What:** The planner uses Google Gemini (free tier) as the primary LLM, with Groq as
+fallback.
+
+**Why:** Running a capable local LLM (Llama 3, Mistral, etc.) requires at least 4–8 GB
+of RAM just for the model weights, plus significant CPU time for inference. On this
+hardware, that would make the system unusable during planning. Gemini free tier provides
+tool-calling capability with no cost. The privacy trade-off (Google may use free-tier
+prompts) is mitigated by sending only the transcript and tool schemas — no file contents,
+no memory blobs, no personal paths.
+
+### Decision 5 — Use FastMCP, not MCPServer
+
+**What:** MCP tool servers use `FastMCP` from `mcp.server.fastmcp`, not `MCPServer`.
+
+**Why:** The original plan referenced `MCPServer` as the class name. When the mcp 2.4.1
+package was actually inspected, `MCPServer` does not exist. The correct high-level class
+is `FastMCP`. This was caught during the environment check (Prompt 3) and corrected
+before any code was written.
+
+### Decision 6 — Custom ONNX wake-word model, not openWakeWord with TFLite
+
+**What:** The "hello dory" wake-word model is a custom ONNX model trained in Google
+Colab.
+
+**Why:** openWakeWord (the most popular wake-word library) officially supports TFLite
+for inference. Windows has no modern TFLite support. The openWakeWord training notebook
+also no longer runs cleanly. The solution: train a custom model using the openWakeWord
+training pipeline in Colab (which has GPU), export it to ONNX, and run it via
+onnxruntime on Windows. This gives full control over the model and avoids the TFLite
+dependency.
+
+### Decision 7 — Gate on VERIFY results, not on calendar dates
+
+**What:** Progress through the 50-prompt build plan is gated on passing VERIFY audits,
+not on a fixed 4-week timeline.
+
+**Why:** The original README described a "4-week PoC". In practice, progress depends on
+hardware constraints, voice quality, model availability, and network speed (PyPI
+downloads are slow on this connection). Committing to calendar dates would create
+pressure to skip verification steps. Each wave is only considered done when an
+independent VERIFY audit passes.
+
+### Decision 8 — Pin onnxruntime to 1.19.2 (original plan, superseded)
+
+**What:** The original plan pinned onnxruntime to 1.19.2 for openwakeword compatibility.
+
+**Why (original):** openwakeword 0.6.0 requires `onnxruntime<2,>=1.10.0`. Version 1.19.2
+was the last release before the 1.20 series and had a confirmed Windows wheel.
+
+**Current status:** The system already had onnxruntime 1.29.0 installed and it works.
+pyproject.toml was updated to reflect 1.29.0. The openwakeword compatibility will be
+verified when Wave 2 is implemented.
+
+### Decision 9 — uv installed via WinGet, full path required
+
+**What:** uv 0.14.0 is installed at a long WinGet path and is not automatically on PATH.
+
+**Why:** WinGet installs packages to a versioned directory that is added to the user
+PATH in the registry, but this change does not propagate to already-open shell sessions.
+The workaround: open a new terminal after installation, or use the full path. The
+project's check.ps1 script uses the system Python directly to avoid this issue.
+
+### Decision 10 — Pin pydantic 2.14.4 and fastapi 0.168.4
+
+**What:** Specific versions of pydantic and fastapi are pinned to resolve a dependency
+conflict.
+
+**Why:** mcp 2.4.1 requires `pydantic>=2.12.0` and `starlette>=1.6.0`. FastAPI 0.115.x
+requires `starlette<0.42.0`, which conflicts with mcp's starlette 1.11.2. FastAPI
+0.168.4 requires `starlette>=1.6.0` with no upper bound, resolving the conflict. The
+actual installed versions (2.14.4 and 0.168.4) are what pyproject.toml reflects.
+
+### Decision 11 — System Python 3.13 as fallback during scaffold
+
+**What:** Prompt 4 (scaffold) used system Python 3.13 with pip instead of the uv venv.
+
+**Why:** `uv sync` timed out repeatedly due to slow network speeds (~20–40 kB/s on
+PyPI). System Python 3.13 already had all Wave 1 packages installed. The uv venv was
+populated later when the network allowed. check.ps1 uses system Python.
+
+### Decision 12 — Single-instance enforcement via OS file lock
+
+**What:** Only one Dory process may run at a time, enforced by a file lock.
+
+**Why:** Multiple instances would corrupt the SQLite database (concurrent writes without
+coordination), fight over the audio device (only one process can own the microphone),
+and create duplicate tray icons. The file lock (`%LOCALAPPDATA%\Dory\daemon.lock`) uses
+`msvcrt.locking` on Windows — a second instance that cannot acquire the lock exits
+immediately with code 0.
+
+### Decision 13 — Bearer token authentication on all non-health routes
+
+**What:** All API routes except `/healthz` require a bearer token.
+
+**Why:** The daemon binds to 127.0.0.1, but any process running on the same machine
+(including browser tabs via `fetch()`) can reach localhost. Without authentication, a
+malicious local process or a compromised browser extension could send commands to Dory.
+The bearer token is generated at first run (32 random bytes) and stored in Windows
+Credential Manager. It never appears in config files or logs.
+
+### Decision 14 — Crash recovery: move non-terminal commands to FAILED on startup
+
+**What:** On startup, any command in a non-terminal state is moved to FAILED.
+
+**Why:** If Dory crashes while executing a command (e.g. during a file move), the
+command is left in state EXECUTING. On restart, re-executing it automatically could
+cause data corruption (moving a file that was already partially moved). The safe default
+is fail-closed: mark it FAILED, log it, and let the user re-issue the command if needed.
+
+### Decision 15 — Clarification over guessing on ambiguous transcripts
+
+**What:** When the transcript is ambiguous and no memory match resolves it, the planner
+asks for clarification instead of guessing.
+
+**Why:** The planner's job is to produce "verifiable step graphs" (from the README). A
+guess on an ambiguous command produces an unverifiable plan — the user didn't ask for
+what the system decided to do. Asking for clarification is the safe default and
+consistent with the fail-closed principle.
+
+### Decision 16 — Groq as fallback LLM provider
+
+**What:** When Gemini is unavailable, the system falls back to Groq (free tier).
+
+**Why:** Gemini free tier has daily request quotas and occasional outages. Without a
+fallback, a quota exhaustion at 9 AM would make Dory non-functional for the rest of the
+day. Groq provides fast inference on Llama models with a generous free tier. Both
+providers are configured in `config.toml`; the fallback is automatic.
