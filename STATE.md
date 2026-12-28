@@ -4,7 +4,7 @@
 Wave 1 — Daemon spine
 
 ## Next prompt
-P14 — Voice activity detection
+P15 — Train the "hello dory" wake word
 
 ## Prompt table
 
@@ -23,7 +23,7 @@ P14 — Voice activity detection
 | 11 | Start automatically at logon | DONE | 70f6bbf | scripts/install_task.ps1, scripts/uninstall_task.ps1; idempotent Task Scheduler registration |
 | 12 | VERIFY Wave 1 | DONE | 278c340 | docs/verification/wave-1.md; live tray-Quit probe confirms task cancellation, child exit, DB close, and clean daemon return; 18/18 PASS |
 | 13 | Microphone capture | DONE | — | — |
-| 14 | Voice activity detection | TODO | — | — |
+| 14 | Voice activity detection | DONE | — | — |
 | 15 | Train the "hello dory" wake word | TODO | — | — |
 | 16 | Integrate the wake word | TODO | — | — |
 | 17 | Speech-to-text | TODO | — | — |
