@@ -16,6 +16,8 @@ dependencies = [
     "keyboard==0.13.5",
     "pillow==12.2.0",
     "psutil==7.2.2",
+    "sounddevice==0.5.1",
+    "numpy==2.2.6",
 ]
 
 [dependency-groups]
@@ -55,7 +57,7 @@ warn_return_any = true
 files = ["dory"]
 
 [[tool.mypy.overrides]]
-module = ["keyboard", "pystray", "pystray.*", "numpy", "numpy.*", "psutil"]
+module = ["keyboard", "pystray", "pystray.*", "numpy", "numpy.*", "psutil", "sounddevice"]
 ignore_missing_imports = true
 ignore_errors = true
 
