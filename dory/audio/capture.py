@@ -90,6 +90,7 @@ class MicrophoneSource(AudioSource):
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._stream: sd.InputStream | None = None
+        self._hw_channels: int = 1
         self._open_stream()
 
     # ── internal ──────────────────────────────────────────────────────────────
@@ -101,17 +102,25 @@ class MicrophoneSource(AudioSource):
         time_info: object,
         status: object,
     ) -> None:
-        chunk = indata[:, 0].copy().astype(np.int16)
+        # indata shape: (frames, channels) — downmix to mono
+        mono = indata.mean(axis=1) if indata.ndim > 1 else indata[:, 0]
+        chunk = (mono * 32767).clip(-32768, 32767).astype(np.int16)
         with self._lock:
             self._ring.append(chunk)
             self._queue.append(chunk)
 
     def _open_stream(self) -> None:
         try:
+            # Query actual channel count for the device and use it — some
+            # Windows MME devices (e.g. Realtek Array) silently produce no
+            # data when channels=1 is requested against a 2-ch device.
+            device_info = self._sd.query_devices(self._device, "input")
+            hw_channels = int(device_info["max_input_channels"])
+            self._hw_channels = max(hw_channels, 1)
             self._stream = self._sd.InputStream(
                 samplerate=SAMPLE_RATE,
-                channels=CHANNELS,
-                dtype="float32",  # sounddevice normalises to float32; we convert in callback
+                channels=self._hw_channels,
+                dtype="float32",
                 blocksize=self._chunk,
                 device=self._device,
                 callback=self._callback,
