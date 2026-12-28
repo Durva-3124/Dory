@@ -4,7 +4,7 @@
 Wave 1 — Daemon spine
 
 ## Next prompt
-P15 — Train the "hello dory" wake word
+P16 — Integrate the wake word
 
 ## Prompt table
 
@@ -24,7 +24,7 @@ P15 — Train the "hello dory" wake word
 | 12 | VERIFY Wave 1 | DONE | 278c340 | docs/verification/wave-1.md; live tray-Quit probe confirms task cancellation, child exit, DB close, and clean daemon return; 18/18 PASS |
 | 13 | Microphone capture | DONE | — | — |
 | 14 | Voice activity detection | DONE | — | — |
-| 15 | Train the "hello dory" wake word | TODO | — | — |
+| 15 | Train the "hello dory" wake word | DONE | — | — |
 | 16 | Integrate the wake word | TODO | — | — |
 | 17 | Speech-to-text | TODO | — | — |
 | 18 | VERIFY Wave 2 | TODO | — | — |
