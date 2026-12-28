@@ -63,7 +63,8 @@ P14 — Voice activity detection
 
 ## Known issues
 - pytest-asyncio deprecation warning about `asyncio_default_fixture_loop_scope` — harmless.
-- mypy python_version set to 3.13; numpy/pystray/keyboard/psutil stubs suppressed via overrides.
+- mypy python_version set to 3.13; numpy/pystray/keyboard/psutil/sounddevice stubs suppressed via overrides.
+- Windows MME multi-channel mic (e.g. Realtek Array): must query `max_input_channels` and open stream with hw channel count, then downmix to mono in callback. Requesting channels=1 directly produces a silent stream.
 
 ## Manual check results
 - DMN-01 PASS: user confirmed after commit 307ed2f that Dory started automatically after reboot and `/healthz` returned HTTP 200; exact elapsed time not recorded.
