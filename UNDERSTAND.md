@@ -125,7 +125,7 @@ Five files govern the project and must be read before any work:
 | `AGENTS.md` | 11 rules for AI coding agents (and humans). Rule 1: SPEC.md is the authority. |
 | `SPEC.md` | What to build. 50+ requirements with acceptance criteria. |
 | `STATE.md` | Where we are. Current wave, prompt table (50 prompts), known issues. |
-| `DECISIONS.md` | Why we built it this way. 16 entries, each with reason and alternatives rejected. |
+| `DECISIONS.md` | Why we built it this way. 17 entries, each with reason and alternatives rejected. |
 | `ARCHITECTURE.md` | How it fits together. Pipeline diagram, module map, data flow, trust boundaries. |
 
 ### The 50-prompt build plan
@@ -136,7 +136,7 @@ The project is built in a structured sequence of 50 prompts, grouped into waves:
 |---|---|---|---|
 | Wave 0 | P1–P5 | Foundation (spec, scaffold, verify) | DONE |
 | Wave 1 | P6–P12 | Daemon spine (config, DB, state, daemon, tray, task scheduler) | DONE (verified) |
-| Wave 2 | P13–P18 | Voice pipeline (mic, VAD, wake word, STT) | TODO |
+| Wave 2 | P13–P18 | Voice pipeline (mic, VAD, wake word, STT) | IN PROGRESS (P13/P14/P15 done, P16 training) |
 | Wave 3 | P19–P25 | Identity gate (speaker verification, anti-spoof) | TODO |
 | Wave 4 | P26–P33 | Planner + tools (LLM, MCP, files, system, browser) | TODO |
 | Wave 5 | P34–P38 | Memory (vector store, aliases, SOPs, history) | TODO |
@@ -157,7 +157,7 @@ mypy         → zero type errors (strict mode)
 pytest       → all tests pass
 ```
 
-Current test count: **31 tests, all passing**.
+Current test count: **79 tests, all passing**.
 
 ---
 
@@ -407,7 +407,7 @@ they happen. The mypy target is Python 3.13 (matching the actual interpreter).
 
 ## Part 5 — Every decision explained in plain English
 
-These are the 16 entries in DECISIONS.md, explained in plain English with the full
+These are the 17 entries in DECISIONS.md, explained in plain English with the full
 context of why each choice was made.
 
 ### Decision 1 — Task Scheduler, not a Windows Service
@@ -578,6 +578,12 @@ fallback, a quota exhaustion at 9 AM would make Dory non-functional for the rest
 day. Groq provides fast inference on Llama models with a generous free tier. Both
 providers are configured in `config.toml`; the fallback is automatic.
 
+### Decision 17 - Train wake-word model on Google Colab, not locally
+
+**What:** The "hello dory" ONNX wake-word model is trained on Google Colab (T4 GPU) using the openWakeWord training pipeline.
+
+**Why:** The openWakeWord automatic_model_training.ipynb notebook requires Linux (piper-sample-generator uses espeak-ng, Linux-only), a GPU for TTS generation at reasonable speed, and the datasets library for background audio. The local machine has no GPU and runs Windows. Kaggle was attempted first but failed - Python 3.13 + pyarrow 27 + datasets 2.14.6 is an incompatible combination with no viable fix. Colab provides Python 3.13, T4 GPU, and datasets 5.0.1 + pyarrow 23 which works. See docs/MODEL_TRAINING.md for the full setup log.
+
 ---
 
 ## Part 6 — What has been built so far
@@ -714,16 +720,35 @@ Final test count: **31 tests, all passing**.
 
 ---
 
+### Wave 2 - Voice pipeline (Prompts 13-18) IN PROGRESS
+
+**P13 - Microphone capture** (dory/audio/capture.py) DONE
+
+Implemented AudioSource ABC with WavFileSource (WAV replay for tests) and MicrophoneSource (16 kHz mono, 3s ring buffer, auto-reopen on device errors). Key fix: Realtek 2-channel MME mic produces silent stream when channels=1 is requested. Fix: query max_input_channels, open with hw channel count, downmix via indata.mean(axis=1). Float32 scaled to int16 via * 32767. 19 tests pass. Committed 4501d8f + fix 1a25f50.
+
+**P14 - Voice activity detection** (dory/audio/vad.py) DONE
+
+VoiceActivityDetector wrapping Silero VAD ONNX model. Inputs: input [1,N] float32, state [2,1,128] float32, sr [] int64. VADConfig dataclass: threshold, pre_roll_ms=300, end_silence_ms=800, max_duration_s=15. process() generator yields (speech_start, audio) and (speech_end, audio). SHA-256 pinned. Key insight: Silero gives ~0.04 prob on pure tones - tests mock _infer with controlled probabilities. 14 tests pass. Committed 0f9fff9.
+
+**P15 - Wake word data collection** DONE
+
+Recorded 40 positive clips (hello dory) across 4 conditions x 10 clips (near_quiet, near_fan, far_quiet, far_fan) + 10 negative x 60s ambient noise. Saved to %LOCALAPPDATA%\Dory\eval\. Added DECISIONS.md entry 17. Committed 3d06e07.
+
+**P16 - Wake word model training** IN PROGRESS (Google Colab)
+
+Training hello_dory.onnx on Colab T4 GPU using openWakeWord pipeline. All data ready: ACAV100M 16GB features, validation 176MB, MIT RIRs, 40 positive + 10 negative clips uploaded. YAML config written. Stage 1 (synthetic clip generation) COMPLETE - 10,000 positive + 14,000 negative clips generated via piper-sample-generator + espeak-ng. Stage 2 (augmentation) IN PROGRESS - hit torchaudio.info removed in torchaudio 2.11. See docs/MODEL_TRAINING.md for full setup log and all issues/fixes.
+
+---
+
 ### What is NOT built yet
 
-Everything from Wave 2 onwards is stubbed (directory and `__init__.py` exist, no
-implementation):
+Modules remaining after P16 completes:
 
 | Module | Status | Wave |
 |---|---|---|
-| `dory/audio/capture.py` | Stub | Wave 2 (P13) |
-| `dory/audio/vad.py` | Stub | Wave 2 (P14) |
-| `dory/audio/wake.py` | Stub | Wave 2 (P16) |
+| `dory/audio/capture.py` | **DONE** | Wave 2 (P13) |
+| `dory/audio/vad.py` | **DONE** | Wave 2 (P14) |
+| `dory/audio/wake.py` | Model training in progress | Wave 2 (P16) |
 | `dory/stt/whisper.py` | Stub | Wave 2 (P17) |
 | `dory/identity/embedder.py` | Stub | Wave 3 (P19) |
 | `dory/identity/verify.py` | Stub | Wave 3 (P21) |
@@ -924,20 +949,21 @@ the tray icon → Resume.
 | `tests/unit/test_wave1.py` | 27 unit tests for Wave 1 modules |
 | `docs/verification/wave-0.md` | Wave 0 audit report (PASS) |
 | `docs/verification/wave-1.md` | Wave 1 audit report (PASS after fixes) |
+| `docs/MODEL_TRAINING.md` | Full Colab training log - all issues and fixes |
+| `tests/unit/test_wave2_capture.py` | 19 tests for microphone capture |
+| `tests/unit/test_wave2_vad.py` | 14 tests for VAD module |
+| `scripts/record_samples.py` | Records positive/negative training clips |
+| `scripts/download_vad_model.py` | Downloads Silero VAD ONNX with SHA-256 check |
 
 ---
 
 ## Part 10 — What comes next
 
-The next prompt is **P13: Microphone capture** (Wave 2). This begins the voice pipeline
-implementation:
+P13, P14, and P15 are done. P16 (wake word model training) is in progress on Google Colab. Once training completes:
 
-- **P13** — `dory/audio/capture.py`: sounddevice 16 kHz mono ring buffer
-- **P14** — `dory/audio/vad.py`: Silero VAD via onnxruntime
-- **P15** — Train the "hello dory" wake-word model in Colab
-- **P16** — `dory/audio/wake.py`: integrate the ONNX wake-word model
-- **P17** — `dory/stt/whisper.py`: faster-whisper CPU int8 transcription
-- **P18** — VERIFY Wave 2
+- **P16** - dory/audio/wake.py: integrate the trained ONNX model
+- **P17** - dory/stt/whisper.py: faster-whisper CPU int8 transcription
+- **P18** - VERIFY Wave 2
 
 After Wave 2, the daemon will be able to hear "hello dory", detect speech, and transcribe
 it — but will still reject all commands (speaker verification not yet implemented).
