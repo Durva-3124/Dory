@@ -9,13 +9,14 @@ synthetic TTS-generated clips augmented with our own recorded samples.
 
 ## Environment
 
-- Platform: Google Colab (T4 GPU, 15GB VRAM)
+- Platform: Kaggle (T4 GPU, 15GB VRAM)
 - Python: 3.13
 - CUDA: 13.0, Driver: 580.82.07
 
-Kaggle was attempted first but abandoned — `datasets==2.14.6` uses
-`pa.PyExtensionType` which was removed in pyarrow 15+, and no pyarrow <15
-wheel exists for Python 3.13.
+Kaggle was initially abandoned (Session 1) due to `datasets==2.14.6` using
+`pa.PyExtensionType` removed in pyarrow 15+. Session 2 uses Kaggle again —
+datasets library not needed for training, so pyarrow conflict is irrelevant.
+Key difference: datasets mounted read-only at `/kaggle/input/`, must copy to `/content/`.
 
 ---
 
@@ -39,8 +40,8 @@ Installed individually since `pip install -e .` kept failing on speexdsp-ns:
 
 ```
 pip install torchinfo torchmetrics audiomentations mutagen pronouncing
-pip install torch_audiomentations speechbrain tensorflow_hub
-pip install acoustics onnx onnx-tf scikit-learn
+pip install torch_audiomentations==0.11.0 speechbrain tensorflow_hub
+pip install acoustics onnx onnx-tf scikit-learn onnxruntime
 pip uninstall openwakeword  # remove pip version that shadowed repo
 ```
 
@@ -69,12 +70,14 @@ Size: 243MB. Saved alongside the existing `en-us-libritts-high.pt.json` config.
 ### 6. Patch generate_samples.py — torch.load weights_only
 PyTorch 2.6 changed `torch.load` default to `weights_only=True`, which breaks
 loading the Piper `.pt` model (contains custom `piper_train.vits.models.SynthesizerTrn`).
-Patched:
+⚠️ File is in `piper-sample-generator/generate_samples.py`, NOT openWakeWord.
 ```python
-# before
-model = torch.load(model_path)
-# after
-model = torch.load(model_path, weights_only=False)
+path = "/content/piper-sample-generator/generate_samples.py"
+with open(path) as f:
+    code = f.read()
+patched = code.replace("torch.load(model_path)", "torch.load(model_path, weights_only=False)")
+with open(path, "w") as f:
+    f.write(patched)
 ```
 
 ### 7. Install espeak-ng system library
@@ -96,9 +99,10 @@ Must call `decoder.get_all_samples()` → `.data` (tensor `[channels, samples]`)
 #### Background audio
 `rudraml/fma` failed — uses old-style dataset script, not supported in datasets 5.x.
 AudioSet tar download URL was broken (returned non-tar data).
-Solution: uploaded our own 10 × 60s negative clips recorded locally
-(`%LOCALAPPDATA%\Dory\eval\negative\`) as background audio.
-Zipped on Windows, uploaded via `google.colab.files.upload()`.
+Solution: own 10 × 60s negative clips recorded locally (`%LOCALAPPDATA%\Dory\eval\negative\`).
+Session 2: uploaded to Kaggle dataset `durvapawar/dory-positive-background-clips`,
+mounted at `/kaggle/input/datasets/durvapawar/dory-positive-background-clips/`,
+copied to `/content/background_clips/` (10 files).
 
 #### ACAV100M features (negative training data, pre-computed)
 ```
@@ -114,8 +118,9 @@ Size: 176MB.
 
 #### Positive clips
 40 WAV clips recorded locally (`%LOCALAPPDATA%\Dory\eval\positive\`).
-Zipped and uploaded to Colab into `positive_clips/`.
 4 conditions × 10 clips: near_quiet, near_fan, far_quiet, far_fan.
+Session 2: uploaded to Kaggle dataset `durvapawar/dory-positive-background-clips`,
+copied to `/content/positive_clips/` (40 files).
 
 ### 9. YAML training config
 Saved as `hello_dory.yaml`:
@@ -145,6 +150,7 @@ layer_size: 32
 steps: 10000
 max_negative_weight: 1500
 target_false_positives_per_hour: 0.5
+custom_negative_phrases: []
 ```
 
 ---
@@ -178,11 +184,69 @@ Output: `my_custom_model/hello_dory.onnx`
 | `speexdsp-ns` no Python 3.13 wheel | Patch out of pyproject.toml |
 | pip openwakeword shadowing cloned repo | `pip uninstall openwakeword` |
 | `train` function not found in train.py | train.py is CLI-only, no `train()` function |
-| `torch.load` weights_only=True in PyTorch 2.6 | Patch `generate_samples.py` |
+| `torch.load` weights_only=True in PyTorch 2.6 | Patch `piper-sample-generator/generate_samples.py` — replace `torch.load(model_path)` with `torch.load(model_path, weights_only=False)`. NOT openWakeWord's train.py. |
 | `libespeak-ng.so` missing | `apt-get install espeak-ng` |
 | datasets 5.x audio API changed | Use `decoder.get_all_samples().data` |
 | `rudraml/fma` dataset script unsupported | Use own negative clips as background |
 | AudioSet tar URL broken | Use own negative clips as background |
+| `torchaudio.set_audio_backend` removed in torchaudio 2.x | Patch `torch_audiomentations/utils/io.py` directly — comment out both `torchaudio.USE_SOUNDFILE_LEGACY_INTERFACE` and `torchaudio.set_audio_backend("soundfile")` lines |
+| `torchaudio.info` AttributeError in torch_audiomentations | Two locations in `torch_audiomentations/utils/io.py`: (1) comment out `torchaudio.set_audio_backend` at top, (2) replace `torchaudio.info(file_path)` with soundfile: `import soundfile as sf; _sf_info = sf.info(str(file_path)); info = type('I', (), {'num_frames': _sf_info.frames, 'sample_rate': _sf_info.samplerate})()` |
+| `positive_features_test.npy` missing before Stage 3 | Stage 2 skip condition checks only for `positive_features_train.npy`. Fix: re-run `--augment_clips --overwrite` to regenerate all 4 feature files |
+| `ModuleNotFoundError: No module named 'onnxscript'` at ONNX export | `pip install onnxscript` — required by PyTorch 2.x torch.onnx.export |
+| ONNX exported with external data (hello_dory.onnx.data) | Use `onnx.save(model, path, save_as_external_data=False)` to produce single self-contained file |
+| `onnxruntime.capi...External data path does not exist` | Model was split — only .onnx downloaded, not .onnx.data. Re-export as single file (see above) |
+| Real recall (42%) much lower than training recall (66%) | Model trained on TTS synthetic clips, not real voice. Fix: more real clips + larger model (layer_size: 64, n_samples: 20000) |
+| 100 real clips had no effect on training result | `n_samples: 10000` caps feature output — extra clips add augmentation variety but not more rows. Must increase n_samples to benefit from more clips. |
+| Clips upload via `google.colab.files.upload()` | Session 2 on Kaggle: use dataset `durvapawar/dory-positive-background-clips`, copy from `/kaggle/input/` to `/content/` |
+| First trained model had 15% recall | Stage 2 (augmentation) was never completed — model trained on unaugmented clips only. Must retrain with all 3 stages. |
+| Colab runtime reset — `/content/openWakeWord` missing | `git clone` runs from notebook cwd, not `/content/`. Fix: `os.chdir("/content")` before clone. |
+| `pyproject.toml` not found after clone | Same root cause as above — fixed by `os.chdir("/content")` first. |
+
+---
+
+## Retraining Session 2 (after runtime reset)
+
+### Why retraining
+First model (already in `%LOCALAPPDATA%\Dory\models\hello_dory.onnx`) achieved only 15% recall
+at threshold 0.3. Root cause: Stage 2 (augmentation) was blocked by `torchaudio.info` error
+and never completed. Model was trained on unaugmented synthetic clips only.
+Full 3-stage pipeline must be re-run to get a usable model.
+
+### Session 2 setup steps completed
+
+| Step | Status | Notes |
+|---|---|---|
+| `os.chdir("/content")` before clone | ✅ | Fixes FileNotFoundError on pyproject.toml |
+| Clone openWakeWord repo | ✅ | 1248 objects, pyproject.toml confirmed present |
+| Patch speexdsp-ns out of pyproject.toml | ✅ | regex patch applied |
+| pip install torchinfo torchmetrics audiomentations mutagen pronouncing | ✅ | |
+| pip install torch_audiomentations speechbrain tensorflow_hub | ✅ | |
+| pip install acoustics onnx scikit-learn | ✅ | |
+| pip uninstall openwakeword | ✅ | Was not installed (WARNING: Skipping) |
+| apt-get install espeak-ng | ✅ | 1.51+dfsg-12build1 installed |
+| Patch piper-sample-generator/generate_samples.py torch.load | ✅ | weights_only=False patch applied |
+| Clone piper-sample-generator | ✅ | Cloned + requirements installed |
+| Download en-us-libritts-high.pt (243MB) | ✅ | Saved to piper-sample-generator/models/ |
+| Download ONNX feature models | ✅ | melspectrogram.onnx + embedding_model.onnx downloaded |
+| Copy clips from Kaggle dataset | ✅ | 40 positive → /content/positive_clips/, 10 background → /content/background_clips/ |
+| Download ACAV100M features (16GB) | ✅ | 16.09GB at 132MB/s, 2m 22s |
+| Download validation features (176MB) | ✅ | 176.27MB at 154MB/s, 1.1s |
+| Write hello_dory.yaml | ✅ | Saved to /content/hello_dory.yaml |
+| Stage 1 — generate_clips | ✅ | 10,000 positive + 2,000 val + adversarial negatives generated |
+| Stage 2 — augment_clips | ✅ | All 4 feature files generated: positive/negative train+test. Required --overwrite + torchaudio.info patch |
+| Stage 3 — train_model (attempt 1) | ✅ | Recall 45.8%, FP/hr 0.27. Low recall — batch positive:50 too low vs 974 negatives |
+| Tune yaml — increase positive batch, reduce negative weight | ✅ | positive: 50→200, max_negative_weight: 1500→500, augmentation_rounds: 3→5 |
+| Stage 2 — re-augment with 5 rounds | ✅ | All 4 feature files regenerated |
+| pip install onnxscript | ✅ | Required for ONNX export in PyTorch 2.x |
+| Stage 3 — train_model (attempt 2) | ✅ | Recall 66.7%, FP/hr 5.1. Improved but below 90% target |
+| Export ONNX as single file | ✅ | `onnx.save(..., save_as_external_data=False)` → hello_dory_single.onnx (214KB) |
+| Deploy model locally | ✅ | Copied to %LOCALAPPDATA%\Dory\models\, SHA-256 updated in wake.py |
+| eval_wake.py on 40 clips | ✅ | Real recall 42-45% at all thresholds — model not generalising to real voice |
+| Record 60 more positive clips | ✅ | Total 100 clips (25 per condition) uploaded to durvapawar/dory-revised |
+| Stage 2 — re-augment with 100 clips | ✅ | feature shape (10000,16,96) — n_samples caps output, more clips add variety |
+| Stage 3 — train_model (attempt 3) | ✅ | Identical result: 66.7% recall — n_samples cap means extra clips had no effect |
+| Tune yaml — increase capacity for Session 3 | ✅ | layer_size: 32→64, steps: 10000→20000, n_samples: 10000→20000, n_samples_val: 2000→4000 |
+| Session 3 — pending | ⏳ | Will retrain with new yaml on next Kaggle session |
 
 ---
 
@@ -192,5 +256,34 @@ Expected output after training completes:
 - `my_custom_model/hello_dory.onnx` — main model for inference
 - `my_custom_model/hello_dory.tflite` — TFLite version (auto-converted)
 
-The ONNX model is dropped into `dory/audio/` and loaded by the wake word
-detection module (P16).
+The ONNX model is dropped into `%LOCALAPPDATA%\Dory\models\hello_dory.onnx`,
+SHA-256 updated in `dory/audio/wake.py`, then `eval_wake.py` run to confirm ≥90% recall.
+
+---
+
+## Session 3 Plan (next session)
+
+Yaml already updated with:
+```yaml
+n_samples: 20000
+n_samples_val: 4000
+layer_size: 64
+steps: 20000
+augmentation_rounds: 5
+batch_n_per_class:
+  ACAV100M: 924
+  adversarial_negative: 50
+  positive: 200
+max_negative_weight: 500
+```
+
+Positive clips dataset: `durvapawar/dory-revised` (100 clips, 25 per condition).
+
+Run order:
+1. Full setup (clone, install, patch — same as Session 2)
+2. Copy 100 clips from `/kaggle/input/datasets/durvapawar/dory-revised/positive_clips/`
+3. Stage 1 — `--generate_clips`
+4. Stage 2 — `--augment_clips --overwrite`
+5. Stage 3 — `--train_model`
+6. Export: `onnx.save(model, path, save_as_external_data=False)`
+7. Download, deploy, run `eval_wake.py`, target ≥90% recall
