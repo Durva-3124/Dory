@@ -31,7 +31,7 @@ WAKE_CONTEXT = 16             # hello_dory.onnx expects 16 embeddings
 _SHA256 = {
     "melspectrogram.onnx":  "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f",
     "embedding_model.onnx": "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f",
-    "hello_dory.onnx":      "2384a37d0fca348e8ad671e4af89112ca99034184f782710713135c6c83eee9a",
+    "hello_dory.onnx":      "b3939c719a9071cce072029f3924d700456cd90ce4d39268f145079932421ab5",
 }
 
 
