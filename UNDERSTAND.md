@@ -734,9 +734,16 @@ VoiceActivityDetector wrapping Silero VAD ONNX model. Inputs: input [1,N] float3
 
 Recorded 40 positive clips (hello dory) across 4 conditions x 10 clips (near_quiet, near_fan, far_quiet, far_fan) + 10 negative x 60s ambient noise. Saved to %LOCALAPPDATA%\Dory\eval\. Added DECISIONS.md entry 17. Committed 3d06e07.
 
-**P16 - Wake word model training** IN PROGRESS (Google Colab)
+**P16 - Wake word model training** IN PROGRESS (Kaggle)
 
-Training hello_dory.onnx on Colab T4 GPU using openWakeWord pipeline. All data ready: ACAV100M 16GB features, validation 176MB, MIT RIRs, 40 positive + 10 negative clips uploaded. YAML config written. Stage 1 (synthetic clip generation) COMPLETE - 10,000 positive + 14,000 negative clips generated via piper-sample-generator + espeak-ng. Stage 2 (augmentation) IN PROGRESS - hit torchaudio.info removed in torchaudio 2.11. See docs/MODEL_TRAINING.md for full setup log and all issues/fixes.
+Training hello_dory.onnx on Kaggle T4 GPU using openWakeWord pipeline. Three training attempts completed in Session 2:
+- Attempt 1: 45.8% recall (positive batch too small: 50 vs 974 negatives)
+- Attempt 2: 66.7% recall (tuned yaml: positive→200, max_negative_weight→500, augmentation_rounds→5)
+- Attempt 3: 66.7% recall (100 real clips added, but n_samples cap meant no improvement)
+
+Real eval on 40 local clips: 42-45% recall at all thresholds. Model not generalising to real voice — trained mostly on TTS synthetic clips.
+
+Session 3 plan: layer_size: 64, steps: 20000, n_samples: 20000 to increase model capacity and training data. 100 real clips in dataset `durvapawar/dory-revised`. Current model deployed at %LOCALAPPDATA%\Dory\models\hello_dory.onnx (SHA-256 b3939c71). See docs/MODEL_TRAINING.md for full log.
 
 ---
 
@@ -748,7 +755,7 @@ Modules remaining after P16 completes:
 |---|---|---|
 | `dory/audio/capture.py` | **DONE** | Wave 2 (P13) |
 | `dory/audio/vad.py` | **DONE** | Wave 2 (P14) |
-| `dory/audio/wake.py` | Model training in progress | Wave 2 (P16) |
+| `dory/audio/wake.py` | **DONE** (model at 42% real recall, retraining in progress) | Wave 2 (P16) |
 | `dory/stt/whisper.py` | Stub | Wave 2 (P17) |
 | `dory/identity/embedder.py` | Stub | Wave 3 (P19) |
 | `dory/identity/verify.py` | Stub | Wave 3 (P21) |
@@ -959,9 +966,9 @@ the tray icon → Resume.
 
 ## Part 10 — What comes next
 
-P13, P14, and P15 are done. P16 (wake word model training) is in progress on Google Colab. Once training completes:
+P13, P14, and P15 are done. P16 (wake word model training) is in progress on Kaggle — 3 attempts made, best real recall is 42-45%. Session 3 will retrain with larger model (layer_size: 64, n_samples: 20000, steps: 20000). Once ≥90% recall is achieved:
 
-- **P16** - dory/audio/wake.py: integrate the trained ONNX model
+- **P16** - dory/audio/wake.py: already written, model deployed, SHA-256 pinned
 - **P17** - dory/stt/whisper.py: faster-whisper CPU int8 transcription
 - **P18** - VERIFY Wave 2
 
