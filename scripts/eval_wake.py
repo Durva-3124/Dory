@@ -7,6 +7,12 @@ Reads from:
     %LOCALAPPDATA%\\Dory\\eval\\positive\\  — WAV files containing "hello dory"
     %LOCALAPPDATA%\\Dory\\eval\\negative\\  — WAV files of background audio (no phrase)
 
+Evaluation method — continuous stream:
+    Positive clips are separated by 3 s of silence and fed as one continuous
+    stream to a single detector. A detection within ±2 s of a clip's centre
+    counts as a hit. This matches real-world usage where the detector runs
+    continuously and the mel/embedding buffers are always warm.
+
 Reports per threshold (0.3 to 0.9):
     - Detection rate on positive clips
     - False activations per hour on negative audio
@@ -37,53 +43,85 @@ THRESHOLDS = [round(t, 1) for t in np.arange(0.3, 1.0, 0.1)]
 TARGET_RECALL = 0.90
 TARGET_MAX_FP_PER_HOUR = 0.5  # <= 1 per 2 hours
 
+# Detection window: a trigger within this many seconds of a clip centre counts as a hit
+HIT_WINDOW_S = 2.0
+# Silence gap inserted between positive clips (seconds)
+GAP_S = 3.0
 
-def _load_wav_chunks(path: pathlib.Path) -> list[np.ndarray]:
-    """Load a WAV file and return it as a list of CHUNK_SAMPLES int16 chunks."""
+
+def _load_samples(path: pathlib.Path) -> np.ndarray | None:
+    """Load a mono 16-bit WAV file as int16 samples. Returns None on error."""
     with wave.open(str(path), "rb") as wf:
         if wf.getsampwidth() != 2:
             print(f"  skip {path.name}: not 16-bit")
-            return []
+            return None
         if wf.getnchannels() != 1:
             print(f"  skip {path.name}: not mono")
-            return []
+            return None
         raw = wf.readframes(wf.getnframes())
-    samples = np.frombuffer(raw, dtype=np.int16)
+    return np.frombuffer(raw, dtype=np.int16).copy()
+
+
+def _to_chunks(samples: np.ndarray) -> list[np.ndarray]:
     chunks = []
     for i in range(0, len(samples) - CHUNK_SAMPLES + 1, CHUNK_SAMPLES):
         chunks.append(samples[i : i + CHUNK_SAMPLES].copy())
     return chunks
 
 
-def _eval_positive(threshold: float, clips: list[list[np.ndarray]]) -> tuple[int, int]:
-    """Return (detected, total) for positive clips at this threshold."""
-    detected = 0
-    silence = np.zeros(CHUNK_SAMPLES, dtype=np.int16)
-    for chunks in clips:
-        det = WakeWordDetector(config=WakeConfig(threshold=threshold, cooldown_s=0.0))
-        # Pre-warm with 3 s of silence so the context window is full before the clip starts.
-        # This mirrors real-world usage where the detector runs continuously.
-        for _ in range(int(3 * 16_000 / CHUNK_SAMPLES)):
-            det.process(silence)
-        fired = False
-        for chunk in chunks:
-            if det.process(chunk):
-                fired = True
-                break
-        if fired:
-            detected += 1
-    return detected, len(clips)
+def _eval_positive(threshold: float, clips: list[np.ndarray]) -> tuple[int, int]:
+    """Continuous-stream positive eval. Returns (detected, total)."""
+    sr = 16_000
+    gap = np.zeros(int(GAP_S * sr), dtype=np.int16)
+
+    # Build stream: gap | clip0 | gap | clip1 | gap | ...
+    # Record the sample index of each clip's centre.
+    stream_parts: list[np.ndarray] = []
+    clip_centres: list[int] = []  # sample index of clip centre in stream
+    cursor = 0
+
+    # Leading gap to warm up the detector
+    stream_parts.append(gap)
+    cursor += len(gap)
+
+    for clip in clips:
+        centre = cursor + len(clip) // 2
+        clip_centres.append(centre)
+        stream_parts.append(clip)
+        cursor += len(clip)
+        stream_parts.append(gap)
+        cursor += len(gap)
+
+    stream = np.concatenate(stream_parts)
+    chunks = _to_chunks(stream)
+
+    det = WakeWordDetector(config=WakeConfig(threshold=threshold, cooldown_s=0.0))
+
+    # Track which sample index each chunk starts at
+    hit_window_samples = int(HIT_WINDOW_S * sr)
+    hits = [False] * len(clips)
+
+    for chunk_idx, chunk in enumerate(chunks):
+        if det.process(chunk):
+            trigger_sample = chunk_idx * CHUNK_SAMPLES
+            # Credit the nearest clip whose centre is within the hit window
+            for i, centre in enumerate(clip_centres):
+                if abs(trigger_sample - centre) <= hit_window_samples:
+                    hits[i] = True
+
+    return sum(hits), len(clips)
 
 
-def _eval_negative(threshold: float, chunks: list[np.ndarray], total_hours: float) -> float:
-    """Return false activations per hour on negative audio."""
+def _eval_negative(threshold: float, clips: list[np.ndarray], total_hours: float) -> float:
+    """Return false activations per hour on concatenated negative audio."""
+    stream = np.concatenate(clips) if clips else np.zeros(0, dtype=np.int16)
+    chunks = _to_chunks(stream)
     det = WakeWordDetector(config=WakeConfig(threshold=threshold, cooldown_s=2.0))
     fp = sum(1 for chunk in chunks if det.process(chunk))
     return fp / total_hours if total_hours > 0 else float("inf")
 
 
 def main() -> None:
-    # Load clips
     if not POS_DIR.exists():
         print(f"ERROR: positive clips directory not found: {POS_DIR}")
         print("Record positive clips with scripts/record_samples.py first.")
@@ -102,20 +140,15 @@ def main() -> None:
         print(f"ERROR: no WAV files in {NEG_DIR}")
         sys.exit(1)
 
-    print(f"Positive clips: {len(pos_wavs)}")
-    print(f"Negative clips: {len(neg_wavs)}")
+    pos_clips = [s for p in pos_wavs if (s := _load_samples(p)) is not None]
+    neg_clips = [s for p in neg_wavs if (s := _load_samples(p)) is not None]
 
-    pos_clips = [_load_wav_chunks(p) for p in pos_wavs]
-    pos_clips = [c for c in pos_clips if c]  # drop empties
-
-    neg_chunks: list[np.ndarray] = []
-    neg_samples = 0
-    for p in neg_wavs:
-        chunks = _load_wav_chunks(p)
-        neg_chunks.extend(chunks)
-        neg_samples += len(chunks) * CHUNK_SAMPLES
+    neg_samples = sum(len(c) for c in neg_clips)
     neg_hours = neg_samples / (16_000 * 3600)
-    print(f"Negative audio: {neg_hours:.2f} hours ({neg_samples/16000:.0f} s)\n")
+
+    print(f"Positive clips : {len(pos_clips)}")
+    print(f"Negative audio : {neg_hours:.2f} hours ({neg_samples / 16_000:.0f} s)")
+    print(f"Eval method    : continuous stream, hit window ±{HIT_WINDOW_S:.0f} s\n")
 
     print(f"{'Threshold':>10}  {'Detected':>10}  {'Recall':>8}  {'FP/hr':>8}  {'Meets targets':>14}")
     print("-" * 60)
@@ -125,7 +158,7 @@ def main() -> None:
     for t in THRESHOLDS:
         detected, total = _eval_positive(t, pos_clips)
         recall = detected / total if total > 0 else 0.0
-        fp_per_hr = _eval_negative(t, neg_chunks, neg_hours)
+        fp_per_hr = _eval_negative(t, neg_clips, neg_hours)
         meets = recall >= TARGET_RECALL and fp_per_hr <= TARGET_MAX_FP_PER_HOUR
         flag = "YES" if meets else "no"
         print(f"{t:>10.1f}  {detected:>4}/{total:<5}  {recall:>7.1%}  {fp_per_hr:>8.2f}  {flag:>14}")
