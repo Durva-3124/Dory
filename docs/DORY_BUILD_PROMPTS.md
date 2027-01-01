@@ -180,6 +180,7 @@ Write docs/verification/wave-1.md (requirement ID, PASS/FAIL, evidence) and a fi
 
 ### Prompt 13: Microphone capture
 ```text
+
 Implement dory/audio/capture.py with sounddevice: 16 kHz mono, an in-memory ring buffer of 3 s, never written to disk. Handle device unplug, default device change, sleep/wake and microphone permission denial, with automatic reopen. All downstream code takes an AudioSource interface so tests can feed WAV files. Add scripts/mic_test.py showing a level meter. Test with fixtures. Close out.
 ```
 
