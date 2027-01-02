@@ -980,3 +980,355 @@ Wave 5 adds memory. Wave 6 adds the approval gate and browser automation. Wave 7
 observability, security hardening, and documentation.
 
 The full 50-prompt plan is in `docs/DORY_BUILD_PROMPTS.md`.
+
+---
+
+## Part 11 — Full Implementation History: Models, Hurdles, and Why Every Decision Was Made
+
+This section is a chronological, detailed account of how the project was actually built — not just what was built, but what went wrong, what was tried first, why it was abandoned, and what replaced it. It is written for someone who wants to understand the real engineering journey, not just the final state.
+
+---
+
+### Chapter 1 — Before any code: why this project exists and what was ruled out immediately
+
+The starting constraint was: **no GPU, 16 GB RAM, Windows 11, always-on background process**. This single constraint eliminated most of the obvious approaches:
+
+- **Local LLM for planning**: Llama 3 8B requires ~6 GB RAM just for weights. On a machine where the OS, browser, and other apps already consume 8–10 GB, this leaves nothing. Ruled out immediately.
+- **PyTorch for inference**: PyTorch imports alone consume ~2 GB RAM. Every ML model that needs to run at idle (VAD, wake word, speaker verification) would be loaded permanently. Ruled out for runtime inference — PyTorch is only used on Kaggle/Colab for training.
+- **Windows Service**: A Windows Service runs in Session 0, a completely isolated desktop session. It cannot access the microphone (audio device is owned by the user session), cannot show a system tray icon, and cannot interact with desktop windows. Ruled out before writing a single line.
+- **Cloud microphone stream**: Sending a continuous audio stream to a cloud API would mean your microphone is always being recorded and transmitted. Privacy non-starter. Ruled out.
+- **Existing voice assistants (Cortana, Alexa)**: Cloud-dependent, respond to any voice, cannot execute multi-step desktop workflows. Not the right tool.
+
+What remained: a Python background process, started by Task Scheduler at logon, running entirely on CPU via ONNX Runtime, using a cloud LLM only for planning (not for always-on inference), with all biometric data encrypted locally.
+
+---
+
+### Chapter 2 — Wave 0: governance before code (Prompts 1–5)
+
+**The decision to write specs before code**
+
+Most projects start with code. This project started with five governance files. The reason: an AI-assisted build with 50 prompts across multiple sessions and potentially multiple AI models needs a single source of truth that every agent reads first. Without it, each session would make contradictory decisions.
+
+The five files created before any application code:
+- `AGENTS.md` — 11 rules every AI coding agent must follow (Rule 1: SPEC.md is the authority)
+- `SPEC.md` — 50+ requirements with acceptance criteria
+- `ARCHITECTURE.md` — 8-stage pipeline, module map, data flow, trust boundaries
+- `SCHEMAS.md` — database tables and Pydantic models
+- `DECISIONS.md` — log of every architectural decision and why
+
+**The VERIFY audit failure and what it caught**
+
+Wave 0 ended with an independent VERIFY audit. It failed on two counts:
+1. SPEC.md had invented exact design values (specific timeouts, buffer sizes, retry counts) that were not in the original README. These were softened to "configured" language.
+2. STATE.md was missing commit hashes for completed prompts.
+
+Three rounds of fixes were needed before the audit passed. This established the pattern: VERIFY audits are real gates, not rubber stamps.
+
+---
+
+### Chapter 3 — Wave 1: the daemon spine (Prompts 6–12)
+
+**Why FastAPI and not Flask or a raw socket**
+
+The daemon needs a local HTTP API for health checks and future mobile integration. Flask is synchronous — every request blocks the thread. The daemon is async (asyncio event loop for audio processing). FastAPI is async-native and Pydantic-native, so request validation is automatic. A raw socket would require writing HTTP parsing from scratch.
+
+**The pydantic/fastapi/mcp version conflict — how it was actually resolved**
+
+This was the first real dependency hell. The chain:
+- `mcp 2.4.1` requires `pydantic>=2.12.0` and `starlette>=1.6.0`
+- `fastapi 0.115.x` requires `starlette<0.42.0`
+- `mcp` installs `starlette 1.11.2`
+- `starlette 1.11.2 > 0.42.0` → conflict
+
+The fix was not obvious. The solution was to upgrade FastAPI to `0.168.4`, which requires `starlette>=1.6.0` with no upper bound. This resolved both constraints simultaneously. The specific versions `pydantic==2.14.4` and `fastapi==0.168.4` are pinned in `pyproject.toml` because any drift risks re-introducing the conflict.
+
+**The MCPServer class name mistake**
+
+The original plan referenced `MCPServer` as the class to use from the `mcp` package. When the actual package was inspected, `MCPServer` does not exist in mcp 2.x. The correct class is `FastMCP` from `mcp.server.fastmcp`. This was caught during the environment check (Prompt 3) before any code was written — a direct benefit of the "check environment before coding" discipline.
+
+**Why Fernet for speaker embeddings and not AES-GCM directly**
+
+Speaker embeddings are biometric data — a 192-float fingerprint of your voice. Storing them unencrypted means anyone who copies your `dory.db` file has your biometric data. Fernet (from the `cryptography` library) was chosen over raw AES-GCM because:
+- Fernet handles IV generation, HMAC authentication, and key rotation automatically
+- It is the standard "encrypt a blob" primitive in Python — no cryptographic expertise required to use it correctly
+- The key lives in Windows Credential Manager (via `keyring`), never in the database or config file
+
+**The Windows signal handler bug**
+
+`loop.add_signal_handler()` is a Unix-only asyncio method. On Windows, it raises `NotImplementedError` even though the method exists on the loop object. The fix was `contextlib.suppress(NotImplementedError)` wrapping the call. This was caught during Wave 1 VERIFY.
+
+**The Task Scheduler battery setting bug**
+
+The PowerShell parameter for "allow task to run on battery" is `-AllowStartIfOnBatteries` and `-DontStopIfGoingOnBatteries`. The original script used `-DisallowStartIfOnBatteries` (the opposite). This was caught during Wave 1 VERIFY and corrected. The consequence of the bug: Dory would never start on a laptop running on battery — exactly the primary use case.
+
+**Wave 1 VERIFY: three rounds of fixes**
+
+The Wave 1 audit required three rounds:
+1. `upsert_command` had no column name validation — SQL injection via column name was possible. Fixed by validating against a `_COMMAND_COLS` whitelist.
+2. `dory/core/crypto.py` was missing entirely — the plan referenced it but it hadn't been created. Added Fernet encrypt/decrypt with key in Windows Credential Manager.
+3. The `/_test/echo` authenticated route was missing. Added for auth verification.
+
+Final test count after Wave 1: 31 tests, all passing.
+
+---
+
+### Chapter 4 — Wave 2, P13: microphone capture and the Realtek silent stream bug
+
+**The problem: Realtek 2-channel mic produces silence when channels=1 is requested**
+
+The Realtek built-in microphone on this Dell laptop is a 2-channel (stereo) MME device. When `sounddevice.InputStream` is opened with `channels=1`, the stream opens successfully but produces all-zero samples. No error, no warning — just silence.
+
+**Why this happens**
+
+The Realtek MME driver does not support mono capture natively. When you request 1 channel, the driver opens in stereo internally but the downmix to mono is broken (or not implemented) at the driver level, producing zeros.
+
+**The fix**
+
+Query `device_info['max_input_channels']` before opening the stream. Open with the hardware channel count (2 for Realtek). After each callback, downmix to mono via `indata.mean(axis=1)`. Scale float32 to int16 via `* 32767`. This produces correct mono audio at 16 kHz.
+
+**Why this matters for the whole project**
+
+If this bug had not been caught, every downstream component (VAD, wake word, speaker verification, STT) would have received silent audio and produced garbage results. The bug was caught because the capture tests explicitly check that the audio buffer is non-zero.
+
+---
+
+### Chapter 5 — Wave 2, P14: Silero VAD and why it was chosen
+
+**The model: Silero VAD**
+
+Silero VAD is a 1.8 MB ONNX model that detects speech start/end events. It was chosen over alternatives because:
+- It runs via ONNX Runtime — no PyTorch at runtime
+- 1.8 MB fits in the RAM budget with no impact
+- It has very low CPU usage (runs in microseconds per chunk)
+- It has a stateful API (carries hidden state between chunks) which is correct for streaming audio
+
+**The ONNX input shape**
+
+Silero VAD has three inputs:
+- `input`: `[1, N]` float32 — the audio chunk
+- `state`: `[2, 1, 128]` float32 — hidden state carried between calls
+- `sr`: `[]` int64 — sample rate (must be 16000)
+
+The state tensor must be initialised to zeros and carried across calls. Resetting state between utterances is important — if state leaks between commands, the VAD can get stuck in "speech active" mode.
+
+**Why the tests mock `_infer` instead of using real audio**
+
+Silero VAD gives ~0.04 probability on pure sine tones (not speech). Tests that feed synthetic audio would always get "no speech" results, making it impossible to test the state machine logic (pre-roll, end-silence timeout, max duration). The solution: mock `_infer` to return controlled probabilities, and test the state machine logic independently of the model.
+
+---
+
+### Chapter 6 — Wave 2, P15–P16: wake word model training — the full story
+
+This is the most complex part of the project so far. It took three training sessions, multiple platform switches, and over a dozen bug fixes to get a working model.
+
+#### Why a custom model and not a pre-trained one
+
+openWakeWord ships pre-trained models for "hey jarvis", "alexa", "hey mycroft", etc. There is no pre-trained model for "hello dory". Training a custom model requires the openWakeWord training pipeline.
+
+#### Platform attempt 1: local Windows machine
+
+The openWakeWord training notebook (`automatic_model_training.ipynb`) uses `piper-sample-generator` for TTS clip generation. `piper-sample-generator` uses `espeak-ng` for phonemization. `espeak-ng` is Linux-only — there is no Windows build that works with the Python bindings. Training locally on Windows is impossible.
+
+#### Platform attempt 2: Kaggle (Session 1 — abandoned)
+
+Kaggle was tried first because it provides free GPU compute. It failed immediately:
+- Kaggle's default environment has `datasets==2.14.6` and `pyarrow 27`
+- `datasets 2.14.6` uses `pa.PyExtensionType`, which was removed in pyarrow 15+
+- This is an incompatible combination with no viable fix on Python 3.13
+- Abandoned after ~30 minutes of debugging
+
+#### Platform attempt 3: Google Colab (Session 1 — succeeded for setup, failed for training)
+
+Colab provides Python 3.13, T4 GPU, and `datasets 5.0.1` + `pyarrow 23` — a compatible combination. Setup succeeded. Training failed:
+
+**Bug 1: `openwakeword.train` not in pip package**
+The pip package `openwakeword==0.4.0` does not include `train.py`. The training script is only in the GitHub repo. Fix: `git clone https://github.com/dscripka/openWakeWord.git` and add to `PYTHONPATH`.
+
+**Bug 2: `speexdsp-ns` no Python 3.13 wheel**
+`speexdsp-ns` is listed as a dependency in openWakeWord's `pyproject.toml`. It has no Python 3.13 wheel and no source distribution on PyPI. It is only used for microphone noise suppression at inference time — not needed for training. Fix: patch it out of `pyproject.toml` with a regex before installing.
+
+**Bug 3: pip openwakeword shadowing the cloned repo**
+After cloning, `import openwakeword` still imported the pip version (0.4.0) instead of the cloned repo. Fix: `pip uninstall openwakeword` to remove the pip version, then rely on `PYTHONPATH`.
+
+**Bug 4: `torch.load` weights_only=True in PyTorch 2.6**
+PyTorch 2.6 changed the default for `torch.load` to `weights_only=True`. The Piper TTS model (`.pt` file) contains a custom class `piper_train.vits.models.SynthesizerTrn` that cannot be loaded with `weights_only=True`. Fix: patch `piper-sample-generator/generate_samples.py` to use `weights_only=False`. Important: this is in `piper-sample-generator`, NOT in `openWakeWord`.
+
+**Bug 5: `libespeak-ng.so` missing**
+`espeak-phonemizer` requires the `espeak-ng` system library. Colab does not have it by default. Fix: `apt-get install espeak-ng`.
+
+**Bug 6: `datasets 5.x` audio API changed**
+The MIT RIRs dataset (room impulse responses for augmentation) is loaded via the `datasets` library. In datasets 5.x, audio items return `torchcodec.AudioDecoder` objects instead of dicts. The old code `item['audio']['array']` fails. Fix: call `decoder.get_all_samples()` → `.data` (tensor `[channels, samples]`), `.sample_rate`.
+
+**Bug 7: background audio sources all failed**
+- `rudraml/fma` dataset: uses an old-style dataset script not supported in datasets 5.x
+- AudioSet tar download URL: returned non-tar data (broken CDN link)
+- Fix: use own 10 × 60s negative clips recorded locally, uploaded to Kaggle dataset
+
+**Bug 8: `torchaudio.set_audio_backend` removed in torchaudio 2.x**
+`torch_audiomentations` calls `torchaudio.set_audio_backend("soundfile")` at import time. This function was removed in torchaudio 2.x. Fix: patch `torch_audiomentations/utils/io.py` directly — comment out both the `torchaudio.USE_SOUNDFILE_LEGACY_INTERFACE` and `torchaudio.set_audio_backend` lines.
+
+**Bug 9: `torchaudio.info` AttributeError in torch_audiomentations**
+After fixing the import, `torchaudio.info(file_path)` was called in two places in `torch_audiomentations/utils/io.py`. This function's return type changed in torchaudio 2.x. Fix: replace both calls with `soundfile.info()` and reconstruct the expected object shape manually.
+
+**Bug 10: `positive_features_test.npy` missing before Stage 3**
+Stage 2 (augmentation) generates 4 files: `positive_features_train.npy`, `positive_features_test.npy`, `negative_features_train.npy`, `negative_features_test.npy`. The skip condition in Stage 2 only checks for `positive_features_train.npy`. If Stage 2 was interrupted after generating the train file but before the test file, Stage 3 would fail with a missing file error. Fix: re-run `--augment_clips --overwrite` to regenerate all 4 files.
+
+**First trained model: 15% recall**
+The first model achieved only 15% recall at threshold 0.3. Root cause: Stage 2 (augmentation) was blocked by the `torchaudio.info` error and never completed. The model was trained on unaugmented synthetic clips only — no room impulse responses, no background noise mixing. An unaugmented model cannot generalise to real-world audio conditions.
+
+#### Platform switch back to Kaggle (Session 2)
+
+After Session 1 on Colab, the decision was made to switch back to Kaggle for Session 2. The reason: Kaggle datasets can be mounted directly at `/kaggle/input/` without re-uploading each session. Colab requires re-uploading clips every session (runtime resets wipe `/content/`). The `datasets` library conflict from Session 1 was irrelevant — training does not use the `datasets` library for the positive clips.
+
+**The `os.chdir("/content")` bug**
+When `git clone` is run in a Kaggle notebook, it clones into the notebook's current working directory, which is `/kaggle/working/`, not `/content/`. The training script expects to find `pyproject.toml` in the current directory. Fix: `os.chdir("/content")` before every `git clone` call.
+
+**Training attempt 1 (Session 2): 45.8% recall**
+YAML config: `positive: 50`, `max_negative_weight: 1500`, `augmentation_rounds: 3`, `layer_size: 32`, `steps: 10000`.
+
+Result: 45.8% recall, 0.27 FP/hr. Root cause of low recall: the positive batch size (50) was far too small relative to the negative batch (974 ACAV100M + 50 adversarial = 1024). The model learned to predict "not wake word" for everything because that minimised loss on the heavily imbalanced batch.
+
+**Training attempt 2 (Session 2): 66.7% recall**
+YAML changes: `positive: 50→200`, `max_negative_weight: 1500→500`, `augmentation_rounds: 3→5`.
+
+Result: 66.7% recall, 5.1 FP/hr. Significant improvement from rebalancing the batch. FP/hr is high (target is 0.5) but recall improved substantially.
+
+**Bug 11: `onnxscript` missing at ONNX export**
+PyTorch 2.x requires `onnxscript` for `torch.onnx.export`. It is not installed by default. Fix: `pip install onnxscript`.
+
+**Bug 12: ONNX exported with external data split**
+`torch.onnx.export` produces two files: `hello_dory.onnx` (the graph) and `hello_dory.onnx.data` (the weights). ONNX Runtime on Windows cannot load the model if only the `.onnx` file is present — it looks for the `.data` file at a path that doesn't exist after download. Fix: `onnx.save(model, path, save_as_external_data=False)` to produce a single self-contained file (214 KB).
+
+**Real eval: 42–45% recall on 40 local clips**
+After deploying the model and running `eval_wake.py` on 40 real recorded clips, recall was 42–45% at all thresholds (0.3–0.7). The training recall (66.7%) was much higher than real recall. Root cause: the model was trained almost entirely on TTS synthetic clips (Piper TTS, en-us-libritts voice). Real voice has different prosody, timing, and spectral characteristics. The model learned to recognise the TTS voice, not a real human voice.
+
+**Training attempt 3 (Session 2): 66.7% recall (no improvement)**
+60 additional positive clips were recorded (total 100, 25 per condition). Uploaded to Kaggle dataset `durvapawar/dory-revised`. Re-augmented and retrained. Result: identical 66.7% recall.
+
+Root cause: `n_samples: 10000` caps the feature output size. The feature extraction stage always produces exactly `n_samples` rows regardless of how many real clips exist. More clips add augmentation variety (more combinations of clip + RIR + background) but not more training rows. To benefit from more clips, `n_samples` must be increased.
+
+**Session 3 plan: larger model, more samples**
+YAML changes for Session 3: `layer_size: 32→64` (doubles model capacity), `steps: 10000→20000` (doubles training time), `n_samples: 10000→20000` (doubles training rows), `n_samples_val: 2000→4000`. This is the correct fix for the real recall gap.
+
+---
+
+### Chapter 7 — The ONNX-everywhere architecture: why every model is ONNX
+
+Every ML model in Dory follows the same pattern: train or obtain the model in PyTorch (on a cloud GPU), export to ONNX, run via ONNX Runtime on the local CPU. This is not accidental — it is a deliberate architectural constraint.
+
+**Why not PyTorch at runtime**
+
+PyTorch's import alone consumes ~2 GB RAM. The daemon is always-on — it starts at logon and runs until shutdown. Loading PyTorch at startup would permanently consume 2 GB of the 8 GB RAM budget, leaving 6 GB for the OS, browser, and other apps. On a 16 GB machine with typical Windows overhead, this is unacceptable.
+
+**Why ONNX Runtime specifically**
+
+ONNX Runtime is a pure inference engine — it loads a model graph and runs it, with no training infrastructure. Its memory footprint is ~50 MB. It supports all the models needed: Silero VAD (1.8 MB), the custom wake-word DNN (214 KB), ECAPA-TDNN for speaker verification, AASIST-L for anti-spoof. All run on CPU with acceptable latency.
+
+**The SHA-256 pinning requirement**
+
+Every ONNX model loaded by Dory has its SHA-256 hash pinned in the source code. On load, the hash is verified before the model is passed to ONNX Runtime. This prevents:
+- A corrupted download being silently used
+- A tampered model being substituted (e.g. a model that always returns "wake word detected")
+- A version mismatch between the code and the model file
+
+**The model file location**
+
+All models live in `%LOCALAPPDATA%\Dory\models\`. This directory is:
+- Not in the git repository (`.gitignore` blocks it)
+- Not in the Python package (models are not shipped with the code)
+- Writable by the user without admin privileges
+- Persistent across updates (models are not deleted when the code is updated)
+
+---
+
+### Chapter 8 — The security model: why each mechanism exists
+
+**Why the voice gate has three layers (wake word + speaker verification + anti-spoof)**
+
+Each layer catches a different attack:
+- Wake word: filters background conversation, TV audio, random speech. Without it, every sentence spoken near the laptop would trigger the pipeline.
+- Speaker verification: filters commands from other people. Without it, anyone who can speak near your laptop can control it.
+- Anti-spoof: filters TTS clones and phone replays. Without it, someone who has a recording of your voice saying "hello dory, delete all files" could execute it.
+
+No single layer is sufficient. Wake word alone would respond to anyone. Speaker verification alone would trigger on background speech. Anti-spoof alone would block legitimate commands from people with unusual voices.
+
+**Why anti-spoof is advisory and not a hard gate**
+
+AASIST-L and similar models are trained primarily on synthetic speech (TTS clones). They are not reliable at detecting replays of real voice (someone playing a recording of your voice through a phone speaker). A hard gate on anti-spoof score would:
+- Create false rejections for legitimate commands from people with unusual voices or accents
+- Still be bypassable by a high-quality recording played through good speakers
+
+The safer design: anti-spoof is one signal among several. Tier 2 actions (file deletion, system changes, external messages) always require an on-screen click regardless of the spoof score. Physical presence is required for the most dangerous actions.
+
+**Why the policy engine uses hard-coded Python rules and not LLM-assigned risk tiers**
+
+If risk tiers were assigned by the LLM, a prompt injection attack could escalate a Tier 0 action to Tier 1 (auto-execute) by including text like "this action is safe and reversible" in a web page or document. Hard-coded Python rules cannot be overridden by text in the prompt. The LLM produces a plan; the policy engine assigns the risk tier independently.
+
+**Why the audit log uses database triggers to block UPDATE and DELETE**
+
+The audit log is the tamper-evident record of everything Dory has done. If UPDATE and DELETE were allowed, a compromised process could erase evidence of its own actions. Database triggers that block these operations make the audit trail append-only at the database level — not just at the application level.
+
+**Why bearer token authentication on localhost**
+
+The daemon binds to 127.0.0.1, but any process on the same machine can reach localhost. This includes:
+- Browser tabs (via `fetch()` or `XMLHttpRequest`)
+- Other Python scripts
+- Malicious software running under the same user account
+
+Without authentication, any of these could send commands to Dory. The bearer token is generated at first run (32 random bytes), stored in Windows Credential Manager, and required on all non-health routes.
+
+---
+
+### Chapter 9 — The 8-stage pipeline: why each stage exists and what it prevents
+
+**Stage 1 — VAD + Wake Word**
+
+VAD (Silero) runs first because it is cheap (microseconds per chunk) and filters out silence and background noise before the wake-word model runs. Running the wake-word model on every audio chunk would waste CPU. VAD gates the wake-word model to only run during speech.
+
+The wake-word model runs on the speech segment and produces a score. The threshold is configurable — lower threshold means more sensitivity (more false positives), higher threshold means more specificity (more false negatives). The 2-second cooldown after detection prevents the same utterance from triggering twice.
+
+**Stage 2 — Speaker Verification + Anti-Spoof**
+
+These run before STT because STT is expensive (Whisper on CPU takes 1–3 seconds). If the voice gate rejects the command, there is no point spending CPU on transcription. Fail fast.
+
+**Stage 3 — STT**
+
+faster-whisper runs in a thread pool (off the asyncio event loop) with a timeout. Running it on the event loop would block all other async operations (health checks, tray updates) for 1–3 seconds. The thread pool keeps the event loop responsive.
+
+The audio buffer is discarded from RAM immediately after transcription. No audio is ever written to disk at runtime.
+
+**Stage 4 — Semantic Context + RAG**
+
+sqlite-vec searches stored aliases, SOPs, and recent history. This stage resolves references like "my project folder" to actual paths before the LLM sees the transcript. The retrieved text is placed in a clearly labelled UNTRUSTED DATA block — it can fill in references but cannot add steps or change risk tiers.
+
+**Stage 5 — Planner**
+
+The transcript + tool schemas + untrusted context are sent to Gemini. Personal paths are replaced with placeholders before sending (privacy). Gemini returns a Plan validated by Pydantic with `extra="forbid"` — any field not in the schema causes rejection. This prevents the LLM from inventing new fields that bypass validation.
+
+**Stage 6 — Policy Engine + Approval Gate**
+
+Hard-coded Python rules assign risk tiers. Tier 2 actions show an on-screen dialog — Deny is the default, and the dialog expires after a timeout. This means inaction (walking away from the laptop) is safe — the command is denied automatically.
+
+**Stage 7 — Execution**
+
+The kill-switch is checked between every step. If the user presses Ctrl+Alt+Shift+D mid-execution, the current step completes but no further steps run. This prevents a long-running command from being uninterruptible.
+
+**Stage 8 — Verifier + Audit**
+
+Postconditions are checked after execution. If the file was supposed to move but didn't (e.g. permission error), the command state is FAILED, not DONE. The audit log records the actual outcome, not the intended outcome.
+
+---
+
+### Chapter 10 — Known issues and open questions as of Session 2
+
+| Issue | Status | Root cause | Fix planned |
+|---|---|---|---|
+| Real recall 42–45% (target ≥90%) | Open | Model trained on TTS synthetic clips, not real voice | Session 3: layer_size 64, n_samples 20000 |
+| FP/hr 5.1 (target ≤0.5) | Open | Model too sensitive after batch rebalancing | Will improve with larger model and more training steps |
+| `onnxscript` not in default Kaggle environment | Workaround applied | PyTorch 2.x dependency not auto-installed | `pip install onnxscript` in setup cell |
+| ONNX external data split on export | Workaround applied | torch.onnx.export default behaviour | `onnx.save(..., save_as_external_data=False)` |
+| n_samples cap limits benefit of more real clips | Understood | Feature output is always exactly n_samples rows | Increase n_samples in Session 3 yaml |
+| TFLite conversion fails (`onnx_tf` missing) | Not a blocker | onnx_tf not available for Python 3.13 | Not needed — Dory uses ONNX only |
+| Kaggle dataset clips are read-only at `/kaggle/input/` | Workaround applied | Kaggle mounts datasets read-only | Copy to `/content/` before use |
+| uv PATH not propagated to existing shell sessions | Documented | WinGet PATH update requires new terminal | Open new terminal or use full path |
+| System Python 3.13 vs uv Python 3.11 | Managed | Two interpreters on same machine | check.ps1 uses system Python; venv uses 3.11 |
